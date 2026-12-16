@@ -62,7 +62,6 @@
     }catch(e){}
   }
 
-  // ===== メイン側 WebSocket フックにハンドラ登録 =====
   var hub = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
   var wsHandler = null;
   if(hub && typeof hub.add==='function'){
@@ -225,12 +224,25 @@
   isAuto.appendChild(delayRow);
   root.appendChild(isAuto);
 
+  // 正しいハニカム配置
   function draw(){
     if(!grid)return;
     grid.innerHTML='';
     var map=buildMap();
-    var cw=34,ch=30,rowH=26;
-    grid.style.cssText='position:relative;width:'+(10*cw+20)+'px;height:'+(10*rowH+ch)+'px;overflow:auto;';
+
+    // pointy-top hex の寸法
+    var hexW = 36;                  // 六角形の横幅（左右の頂点間）
+    var hexH = 32;                  // 六角形の高さ（上下の頂点間）
+    var stepX = hexW * 0.75;        // 横方向の間隔
+    var stepY = hexH;               // 縦方向の間隔（行間）
+    var offsetX = hexW / 2;         // 奇数行の横ずれ
+    var padX = 8;
+    var padY = 8;
+
+    var totalW = stepX * 9 + hexW + padX * 2;
+    var totalH = stepY * 9 + hexH + padY * 2;
+    grid.style.cssText='position:relative;width:'+totalW+'px;height:'+totalH+'px;overflow:auto;';
+
     for(var y=0;y<10;y++){
       for(var x=0;x<10;x++){
         (function(x,y){
@@ -239,9 +251,10 @@
           var b=document.createElement('button');
           b.textContent=x+','+y;
           b.title=(hq?'城':c?(c.owner==='0'?'自':c.owner==='1'?'敵':'空'):'?')+' ('+x+','+y+')';
-          var off=(y%2)?cw/2:0;
+          var left = padX + x * stepX + ((y % 2) ? offsetX : 0);
+          var top  = padY + y * stepY;
           var bg=hq?'#e6c200':c?(c.owner==='0'?'#e21b3c':c.owner==='1'?'#1368ce':'#444'):'#222';
-          b.style.cssText='position:absolute;left:'+(x*cw+off)+'px;top:'+(y*rowH)+'px;width:'+cw+'px;height:'+ch+'px;padding:0;border:3px solid #111;cursor:pointer;font:9px monospace;line-height:1;color:#fff;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);background:'+bg+';'+(c||hq?'':'opacity:.5');
+          b.style.cssText='position:absolute;left:'+left+'px;top:'+top+'px;width:'+hexW+'px;height:'+hexH+'px;padding:0;border:0;cursor:pointer;font:9px monospace;line-height:1;color:#fff;clip-path:polygon(50% 0%,100% 25%,100% 75%,50% 100%,0% 75%,0% 25%);background:'+bg+';'+(c||hq?'':'opacity:.5');
           b.onclick=function(){if(sendXY(x,y))toast('送信 ('+x+','+y+')','ok');};
           grid.appendChild(b);
         })(x,y);
@@ -262,7 +275,7 @@
       var p=pickRandom();
       if(!sendXY(p[0],p[1])){
         clearInterval(S.auto);S.auto=null;
-        if(autoSw){/* reflect off visually */ autoSw.click();}
+        if(autoSw){autoSw.click();}
       }
     },sec*1000);
   }

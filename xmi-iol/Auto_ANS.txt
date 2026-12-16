@@ -29,7 +29,8 @@
     glassBg:     'rgba(255,255,255,0.55)',
     glassBgHover:'rgba(255,255,255,0.75)',
     glassBorder: 'rgba(30,41,59,0.16)',
-    divider:     'rgba(30,41,59,0.10)'
+    islandBg:    'rgba(255,255,255,0.38)',
+    islandBorder:'rgba(30,41,59,0.14)'
   };
 
   function detect(){
@@ -201,37 +202,29 @@
   });
 
   var root=document.createElement('div');
-  root.style.cssText='width:100%;box-sizing:border-box;font-size:12px;font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text+';';
+  root.style.cssText='width:100%;box-sizing:border-box;font-size:12px;font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text+';display:flex;flex-direction:column;gap:8px;padding:8px;';
   panel.appendChild(root);
 
-  function divider(){
+  function island(){
     var d=document.createElement('div');
-    d.style.cssText='height:1px;background:'+COL.divider+';margin:6px 0;';
+    d.style.cssText='border-radius:9px;background:'+COL.islandBg+';border:1px solid '+COL.islandBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);padding:8px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;';
     return d;
   }
-  function row(label){
+  function rowLabel(label){
     var r=document.createElement('div');
-    r.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;min-height:28px;box-sizing:border-box;';
+    r.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;';
     var l=document.createElement('span');
     l.textContent=label;
     l.style.cssText='font-size:12px;color:'+COL.label+';letter-spacing:0.02em;';
     r.appendChild(l);
     return r;
   }
-  function gearBtn(){
-    var b=document.createElement('button');
-    b.textContent='⚙';
-    b.style.cssText='flex:0 0 auto;width:22px;height:22px;line-height:20px;text-align:center;padding:0;border:1px solid '+COL.glassBorder+';border-radius:6px;background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.label+';font-size:12px;cursor:pointer;outline:none;';
-    b.addEventListener('mouseenter',function(){b.style.background=COL.glassBgHover});
-    b.addEventListener('mouseleave',function(){b.style.background=COL.glassBg});
-    return b;
-  }
   function glassSwitch(checked,onChange){
     var wrap=document.createElement('button');
     wrap.type='button';
-    wrap.style.cssText='flex:0 0 auto;width:38px;height:20px;border-radius:10px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);position:relative;cursor:pointer;outline:none;padding:0;transition:background .2s;';
+    wrap.style.cssText='flex:0 0 auto;width:40px;height:22px;border-radius:11px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);position:relative;cursor:pointer;outline:none;padding:0;transition:background .2s;';
     var knob=document.createElement('span');
-    knob.style.cssText='position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:'+COL.text+';transition:left .2s,background .2s;';
+    knob.style.cssText='position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:'+COL.text+';transition:left .2s,background .2s;';
     wrap.appendChild(knob);
     function render(){
       if(checked){
@@ -252,11 +245,23 @@
     });
     return wrap;
   }
+  function glassNum(value,min,max,step,onChange){
+    var s=document.createElement('input');
+    s.type='number';s.min=String(min);s.max=String(max);s.step=String(step);s.value=String(value);
+    s.style.cssText='width:72px;box-sizing:border-box;padding:4px 6px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif;text-align:right;';
+    s.addEventListener('change',function(){
+      var v=Number(s.value);if(isNaN(v))v=min;
+      v=Math.min(Math.max(v,min),max);
+      s.value=String(v);
+      if(typeof onChange==='function')onChange(v);
+    });
+    return s;
+  }
   function glassSlider(min,max,step,value,onInput,onChange){
     var wrap=document.createElement('div');
     wrap.style.cssText='position:relative;flex:1;height:16px;display:flex;align-items:center;';
     var track=document.createElement('div');
-    track.style.cssText='position:absolute;left:0;right:0;height:4px;border-radius:2px;background:'+COL.divider+';';
+    track.style.cssText='position:absolute;left:0;right:0;height:4px;border-radius:2px;background:rgba(30,41,59,0.12);';
     wrap.appendChild(track);
     var fill=document.createElement('div');
     fill.style.cssText='position:absolute;left:0;height:4px;border-radius:2px;background:'+COL.accent+';';
@@ -264,8 +269,6 @@
     var input=document.createElement('input');
     input.type='range';input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(value);
     input.style.cssText='position:relative;width:100%;margin:0;background:transparent;appearance:none;-webkit-appearance:none;outline:none;cursor:pointer;z-index:2;';
-    var style=document.createElement('style');
-    style.textContent='.'+('xmiiol-slider-'+Math.random().toString(36).slice(2))+':hover{}';
     wrap.appendChild(input);
     function updateFill(){
       var p=(Number(input.value)-min)/(max-min);
@@ -278,86 +281,85 @@
     input.addEventListener('change',function(){updateFill();if(typeof onChange==='function')onChange(Number(input.value));});
     return {el:wrap,input:input,update:function(v){input.value=String(v);updateFill();}};
   }
+  function mkBtn(txt){
+    var b=document.createElement('button');b.textContent=txt;
+    b.style.cssText='flex:0 0 auto;min-height:28px;padding:5px 12px;border:1px solid '+COL.glassBorder+';border-radius:7px;background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,transform .1s;outline:none;';
+    b.addEventListener('mouseenter',function(){b.style.background=COL.glassBgHover});
+    b.addEventListener('mouseleave',function(){b.style.background=COL.glassBg});
+    b.addEventListener('mousedown',function(){b.style.transform='scale(0.97)'});
+    b.addEventListener('mouseup',function(){b.style.transform='scale(1)'});
+    return b;
+  }
 
-  // --- ヘッダー ---
-  var rAuto=row('AutoAnswer');
-  var rightAuto=document.createElement('div');
-  rightAuto.style.cssText='display:flex;align-items:center;gap:6px;';
-  var gAuto=gearBtn();
+  // アイランド: 自動回答
+  var isAuto=island();
+  var rAuto=rowLabel('自動回答');
   var swAuto=glassSwitch(aiState.auto,function(v){aiState.auto=v;});
-  rightAuto.appendChild(gAuto);rightAuto.appendChild(swAuto);
-  rAuto.appendChild(rightAuto);
-  root.appendChild(rAuto);
-  root.appendChild(divider());
+  rAuto.appendChild(swAuto);
+  isAuto.appendChild(rAuto);
+  root.appendChild(isAuto);
 
-  // --- 遅延 ---
-  var rDelay=row('Delay');
-  var rightDelay=document.createElement('div');
-  rightDelay.style.cssText='display:flex;align-items:center;gap:6px;';
-  var gDelay=gearBtn();
-  var swDelay=glassSwitch(true,function(){});
-  rightDelay.appendChild(gDelay);rightDelay.appendChild(swDelay);
-  rDelay.appendChild(rightDelay);
-  root.appendChild(rDelay);
+  // アイランド: 遅延（数値入力＋スライダー）
+  var isDelay=island();
+  var rDelay=rowLabel('遅延（秒）');
+  isDelay.appendChild(rDelay);
 
-  var delayWrap=document.createElement('div');
-  delayWrap.style.cssText='padding:0 8px 6px 8px;';
-  var delayRange=glassSlider(0,3,0.1,aiState.delayMin,function(v){aiState.delayMin=v;},function(v){aiState.delayMin=v;});
-  delayWrap.appendChild(delayRange.el);
-  root.appendChild(delayWrap);
+  var delayInputs=document.createElement('div');
+  delayInputs.style.cssText='display:flex;align-items:center;gap:6px;';
+  var lblLo=document.createElement('span');lblLo.textContent='下限';lblLo.style.cssText='font-size:11px;color:'+COL.label+';';
+  var numLo=glassNum(aiState.delayMin,0,10,0.1,function(v){aiState.delayMin=v;delayRange.update(v);delayHint.textContent='下限 '+aiState.delayMin+' 〜 上限 '+aiState.delayMax+' 秒';});
+  var lblHi=document.createElement('span');lblHi.textContent='上限';lblHi.style.cssText='font-size:11px;color:'+COL.label+';margin-left:4px;';
+  var numHi=glassNum(aiState.delayMax,0,10,0.1,function(v){aiState.delayMax=v;delayHint.textContent='下限 '+aiState.delayMin+' 〜 上限 '+aiState.delayMax+' 秒';});
+  delayInputs.appendChild(lblLo);delayInputs.appendChild(numLo);delayInputs.appendChild(lblHi);delayInputs.appendChild(numHi);
+  isDelay.appendChild(delayInputs);
 
-  var delayValRow=document.createElement('div');
-  delayValRow.style.cssText='display:flex;align-items:center;justify-content:space-between;padding:0 8px 6px 8px;font-size:11px;color:'+COL.label+';';
-  var delayVal=document.createElement('span');
-  delayVal.textContent='Range '+aiState.delayMin+' - '+aiState.delayMax+'s';
-  delayValRow.appendChild(delayVal);
-  root.appendChild(delayValRow);
+  var delaySliderRow=document.createElement('div');
+  delaySliderRow.style.cssText='display:flex;align-items:center;gap:8px;';
+  var delayRange=glassSlider(0,10,0.1,aiState.delayMin,function(v){aiState.delayMin=v;numLo.value=String(v);delayHint.textContent='下限 '+aiState.delayMin+' 〜 上限 '+aiState.delayMax+' 秒';},function(v){aiState.delayMin=v;numLo.value=String(v);delayHint.textContent='下限 '+aiState.delayMin+' 〜 上限 '+aiState.delayMax+' 秒';});
+  delaySliderRow.appendChild(delayRange.el);
+  isDelay.appendChild(delaySliderRow);
 
-  // 上限スライダー
-  var delayWrap2=document.createElement('div');
-  delayWrap2.style.cssText='padding:0 8px 6px 8px;';
-  var delayRange2=glassSlider(0,3,0.1,aiState.delayMax,function(v){aiState.delayMax=v;},function(v){aiState.delayMax=v;});
-  delayWrap2.appendChild(delayRange2.el);
-  root.appendChild(delayWrap2);
+  var delayHint=document.createElement('div');
+  delayHint.textContent='下限 '+aiState.delayMin+' 〜 上限 '+aiState.delayMax+' 秒';
+  delayHint.style.cssText='font-size:11px;color:'+COL.label+';';
+  isDelay.appendChild(delayHint);
+  root.appendChild(isDelay);
 
-  root.appendChild(divider());
-
-  // --- 精度 ---
-  var rAcc=row('Accuracy');
+  // アイランド: 精度
+  var isAcc=island();
+  var rAcc=rowLabel('回答精度');
   var accVal=document.createElement('span');
   accVal.textContent=aiState.accuracy+'%';
   accVal.style.cssText='font-size:11px;color:'+COL.accent+';font-weight:bold;';
   rAcc.appendChild(accVal);
-  root.appendChild(rAcc);
+  isAcc.appendChild(rAcc);
 
-  var accWrap=document.createElement('div');
-  accWrap.style.cssText='padding:0 8px 6px 8px;';
+  var accRow=document.createElement('div');
+  accRow.style.cssText='display:flex;align-items:center;gap:8px;';
   var accRange=glassSlider(0,100,1,aiState.accuracy,function(v){aiState.accuracy=v;accVal.textContent=v+'%';},function(v){aiState.accuracy=v;accVal.textContent=v+'%';});
-  accWrap.appendChild(accRange.el);
-  root.appendChild(accWrap);
+  accRow.appendChild(accRange.el);
+  isAcc.appendChild(accRow);
+  root.appendChild(isAcc);
 
-  root.appendChild(divider());
-
-  // --- ステータス ---
+  // アイランド: 状態
+  var isStatus=island();
   var ansStatus=document.createElement('div');
-  ansStatus.style.cssText='padding:6px 8px 2px 8px;font-size:11px;color:'+COL.accent+';letter-spacing:0.03em;font-weight:bold;';
+  ansStatus.style.cssText='font-size:11px;color:'+COL.accent+';letter-spacing:0.03em;font-weight:bold;';
   const ansBox=document.createElement('div');
-  ansBox.style.cssText='margin:4px 8px 6px 8px;padding:6px 8px;border-radius:7px;background:'+COL.glassBg+';border:1px solid '+COL.glassBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:'+COL.answer+';max-height:100px;overflow-y:auto;';
+  ansBox.style.cssText='padding:6px 8px;border-radius:7px;background:'+COL.glassBg+';border:1px solid '+COL.glassBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:'+COL.answer+';max-height:100px;overflow-y:auto;';
   function renderAns(status,body){ansStatus.textContent='● '+status;ansBox.textContent=body||'';}
-  root.appendChild(ansStatus);
-  root.appendChild(ansBox);
+  isStatus.appendChild(ansStatus);
+  isStatus.appendChild(ansBox);
   renderAns('待機中','AI回答: (待機中)');
+  root.appendChild(isStatus);
 
-  root.appendChild(divider());
-
-  // --- アバター ---
-  var rAv=row('Avatar');
-  var gAv=gearBtn();
-  rAv.appendChild(gAv);
-  root.appendChild(rAv);
+  // アイランド: アバター
+  var isAvatar=island();
+  var rAv=rowLabel('アバター画像');
+  isAvatar.appendChild(rAv);
 
   var avatarRow=document.createElement('div');
-  avatarRow.style.cssText='display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:0 8px 6px 8px;';
+  avatarRow.style.cssText='display:flex;gap:6px;align-items:center;flex-wrap:wrap;';
   const avatarInput=document.createElement('input');
   avatarInput.type='text';avatarInput.placeholder='画像URL';
   avatarInput.style.cssText='flex:1;min-width:80px;box-sizing:border-box;padding:4px 6px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif;';
@@ -365,28 +367,24 @@
   const avatarFile=document.createElement('input');
   avatarFile.type='file';avatarFile.accept='image/*';avatarFile.style.cssText='display:none;';
   avatarRow.appendChild(avatarFile);
-  function mkBtn(txt){
-    var b=document.createElement('button');b.textContent=txt;
-    b.style.cssText='flex:0 0 auto;padding:4px 10px;border:1px solid '+COL.glassBorder+';border-radius:7px;background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,transform .1s;outline:none;';
-    b.addEventListener('mouseenter',function(){b.style.background=COL.glassBgHover});
-    b.addEventListener('mouseleave',function(){b.style.background=COL.glassBg});
-    b.addEventListener('mousedown',function(){b.style.transform='scale(0.97)'});
-    b.addEventListener('mouseup',function(){b.style.transform='scale(1)'});
-    return b;
-  }
   const avatarFileBtn=mkBtn('選択');
   const avatarApply=mkBtn('適用');
   const avatarDefaultBtn=mkBtn('デフォルト');
   avatarRow.appendChild(avatarFileBtn);avatarRow.appendChild(avatarApply);avatarRow.appendChild(avatarDefaultBtn);
-  root.appendChild(avatarRow);
+  isAvatar.appendChild(avatarRow);
+  root.appendChild(isAvatar);
 
-  root.appendChild(divider());
-
-  // --- 情報パネル ---
+  // アイランド: パラメータ
+  var isInfo=island();
+  var infoTitle=document.createElement('div');
+  infoTitle.textContent='入力パラメータ';
+  infoTitle.style.cssText='font-size:11px;color:'+COL.label+';';
+  isInfo.appendChild(infoTitle);
   const infoPanel=document.createElement('div');
-  infoPanel.style.cssText='margin:0 8px 8px 8px;padding:6px 8px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:10px;line-height:1.4;color:'+COL.info+';white-space:pre-wrap;word-break:break-all;max-height:80px;overflow-y:auto;';
-  infoPanel.textContent='入力パラメータ: (待機中)';
-  root.appendChild(infoPanel);
+  infoPanel.style.cssText='padding:6px 8px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:10px;line-height:1.4;color:'+COL.info+';white-space:pre-wrap;word-break:break-all;max-height:80px;overflow-y:auto;';
+  infoPanel.textContent='(待機中)';
+  isInfo.appendChild(infoPanel);
+  root.appendChild(isInfo);
 
   function getAvatarContainers(){return Array.prototype.slice.call(document.querySelectorAll('[class*="avatar__AvatarContainer"]'))}
   function removeReplacedAvatar(){getAvatarContainers().forEach(function(el){Array.prototype.slice.call(el.querySelectorAll('img[data-xmiiol-avatar="1"]')).forEach(function(n){n.remove()})})}

@@ -1,0 +1,91 @@
+(function(){
+  'use strict';
+  if(!window.xmiIOL||typeof window.xmiIOL.addTab!=='function'){
+    console.warn('[RR Booster] xmi-iol not loaded');
+    return;
+  }
+  var S=window.__khoS||{};
+  window.__khoS=S;
+  S.on=true;S.ws=null;S.cid=null;S.gid=null;S.nid=0;
+
+  function toast(m,c){
+    var t=document.createElement('div');
+    t.textContent=m;
+    t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:'+(c||'#333')+';color:#fff;padding:8px 14px;border-radius:8px;z-index:2147483647;font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:12px;';
+    document.body.appendChild(t);
+    setTimeout(function(){t.remove();},2000);
+  }
+
+  function ex(p,sock){
+    try{
+      var a=JSON.parse(p);
+      if(!Array.isArray(a))return;
+      for(var i=0;i<a.length;i++){
+        var m=a[i];
+        if(sock&&m.channel==='/service/controller')S.ws=sock;
+        if(m.clientId)S.cid=m.clientId;
+        var d=m.data;
+        if(!d)continue;
+        if(d.gameid)S.gid=d.gameid;
+        if(typeof m.id==='string'){
+          var n=parseInt(m.id,10);
+          if(!isNaN(n)&&n>S.nid)S.nid=n;
+        }
+      }
+    }catch(e){}
+  }
+  window.kahoot={state:S};
+
+  var OW=window.WebSocket;
+  if(OW){
+    var os=OW.prototype.send;
+    OW.prototype.send=function(d){
+      if(typeof d==='string'){ex(d,this);}
+      return os.apply(this,arguments);
+    };
+    var oa=OW.prototype.addEventListener;
+    OW.prototype.addEventListener=function(t,l,o){
+      if(t==='message'){
+        var self=this;
+        var w=function(e){
+          if(typeof e.data==='string'){ex(e.data,self);}
+          return l.call(self,e);
+        };
+        return oa.call(this,t,w,o);
+      }
+      return oa.call(this,t,l,o);
+    };
+  }
+
+  var panel=window.xmiIOL.addTab('kho','RR Booster');
+  panel.innerHTML='';
+
+  var el=document.createElement('div');
+  el.id='kho';
+  el.style.cssText='width:100%;box-sizing:border-box;color:#fff;font-family:inherit;font-size:12px;';
+  el.innerHTML='<b>RR Booster</b><hr><button id="kinf" style="width:100%;background:rgba(231,76,60,0.85);color:#fff;border:0;padding:6px;border-radius:8px;cursor:pointer;font-family:inherit;">Infinity Charge</button>';
+  panel.appendChild(el);
+
+  var $=function(id){return document.getElementById(id);};
+  var infBtn=$('kinf');
+  if(infBtn){
+    infBtn.onclick=function(){
+      if(!S.ws){toast('No WS','#e74c3c');return;}
+      S.nid++;
+      var msg=[{id:String(S.nid),channel:'/service/controller',data:{gameid:S.gid,type:'message',host:'kahoot.it',id:125,content:'null'},clientId:S.cid,ext:{}}];
+      try{S.ws.send(JSON.stringify(msg));toast('Charge!','#2ecc71');}
+      catch(e){toast('Fail','#e74c3c');}
+    };
+  }
+
+  window.__khoUI=el;
+  if(typeof window.xmiIOL.onCleanup==='function'){
+    window.xmiIOL.onCleanup(function(){
+      try{
+        if(window.__khoUI&&window.__khoUI.parentNode)window.__khoUI.parentNode.removeChild(window.__khoUI);
+        window.__khoUI=null;
+      }catch(_){}
+      S.on=false;
+    });
+  }
+})();

@@ -1,0 +1,169 @@
+(function(){
+  'use strict';
+  if(!window.xmiIOL||typeof window.xmiIOL.addTab!=='function'){
+    console.warn('[Robbery Tile] xmi-iol not loaded');
+    return;
+  }
+  var S=window.__hexS||{ws:null,cid:null,gid:null,nid:0,auto:null};
+  window.__hexS=S;
+
+  function toast(m,c){
+    var t=document.createElement('div');
+    t.textContent=m;
+    t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:'+(c||'#333')+';color:#fff;padding:8px 14px;border-radius:8px;z-index:2147483647;font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:12px;';
+    document.body.appendChild(t);
+    setTimeout(function(){t.remove();},2000);
+  }
+
+  function ex(p,sock){
+    try{
+      var a=JSON.parse(p);
+      if(!Array.isArray(a))return;
+      for(var i=0;i<a.length;i++){
+        var m=a[i];
+        if(!m)continue;
+        if(sock&&(m.channel==='/service/controller'||m.channel==='/meta/connect'||m.channel==='/meta/handshake'))S.ws=sock;
+        if(sock&&m.clientId)S.ws=sock;
+        if(m.clientId)S.cid=m.clientId;
+        var d=m.data;
+        if(d&&d.gameid)S.gid=d.gameid;
+        if(typeof m.id==='string'){
+          var n=parseInt(m.id,10);
+          if(!isNaN(n)&&n>S.nid)S.nid=n;
+        }
+      }
+    }catch(e){}
+  }
+
+  if(!window.__hexHook){
+    var OW=window.WebSocket;
+    if(OW){
+      var os=OW.prototype.send;
+      OW.prototype.send=function(d){
+        try{
+          if(this&&this.url){
+            var gm=this.url.match(/\/cometd\/(\d+)\//);
+            if(gm)S.gid=gm[1];
+          }
+          if(typeof d==='string')ex(d,this);
+        }catch(e){}
+        return os.apply(this,arguments);
+      };
+      var oa=OW.prototype.addEventListener;
+      OW.prototype.addEventListener=function(t,l,o){
+        if(t==='message'){
+          var self=this;
+          var w=function(e){
+            try{if(typeof e.data==='string')ex(e.data,self);}catch(err){}
+            return l.call(self,e);
+          };
+          return oa.call(this,t,w,o);
+        }
+        return oa.call(this,t,l,o);
+      };
+      window.__hexHook=true;
+    }
+  }
+
+  var HQ={"7,2":1,"2,7":1};
+
+  function buildMap(){
+    var els=[].slice.call(document.querySelectorAll('[data-functional-selector^="tile-"]'));
+    var map={};
+    for(var i=0;i<els.length;i++){
+      var e=els[i];
+      var m=(e.getAttribute('data-functional-selector')||'').match(/tile-(-?1|0)-(\d+)-(\d+)/);
+      if(m)map[m[2]+','+m[3]]={owner:m[1],el:e};
+    }
+    return map;
+  }
+
+  function sendXY(x,y){
+    if(!S.ws||!S.cid||!S.gid){
+      toast('WS情報未取得。盤面を一度タップしてから再実行','#e74c3c');
+      return false;
+    }
+    S.nid++;
+    var msg=[{id:String(S.nid),channel:'/service/controller',data:{gameid:S.gid,type:'message',host:'kahoot.it',id:4,content:JSON.stringify({x:x,y:y})},clientId:S.cid,ext:{}}];
+    try{S.ws.send(JSON.stringify(msg));return true;}
+    catch(e){toast('送信失敗','#e74c3c');return false;}
+  }
+
+  function pickRandom(){return [Math.floor(Math.random()*10),Math.floor(Math.random()*10)];}
+
+  var panel=window.xmiIOL.addTab('hex','Robbery Tile');
+  panel.innerHTML='';
+
+  var root=document.createElement('div');
+  root.id='hexov';
+  root.style.cssText='width:100%;box-sizing:border-box;color:#fff;font-family:inherit;font-size:12px;display:flex;flex-direction:column;gap:6px;';
+  root.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>Robbery Tile</b></div><div id="hexGrid" style="overflow:auto"></div><div style="display:flex;gap:4px;align-items:center"><input id="hexXY" placeholder="x,y" style="width:70px;padding:3px;font:11px monospace;background:#111;color:#fff;border:1px solid #555;border-radius:3px"><button id="hexGo" style="padding:3px 7px;font:11px monospace;cursor:pointer;background:#333;color:#fff;border:1px solid #555;border-radius:3px">送</button><button id="hexRe" style="padding:3px 7px;font:11px monospace;cursor:pointer;background:#333;color:#fff;border:1px solid #555;border-radius:3px">更</button></div><div style="display:flex;gap:4px;align-items:center"><button id="hexAuto" style="flex:1;padding:4px 7px;font:11px monospace;cursor:pointer;background:#2ecc71;color:#fff;border:0;border-radius:3px">オートテイク OFF</button></div><div style="display:flex;gap:4px;align-items:center"><span>間隔(秒)</span><input id="hexDelay" value="1" style="width:50px;padding:3px;font:11px monospace;background:#111;color:#fff;border:1px solid #555;border-radius:3px"><span>s</span></div>';
+  panel.appendChild(root);
+
+  var $=function(id){return document.getElementById(id);};
+
+  function draw(){
+    var g=$('hexGrid');
+    if(!g)return;
+    g.innerHTML='';
+    var map=buildMap();
+    var cw=34,ch=30,rowH=26;
+    g.style.cssText='position:relative;width:'+(10*cw+20)+'px;height:'+(10*rowH+ch)+'px;overflow:auto';
+    for(var y=0;y<10;y++){
+      for(var x=0;x<10;x++){
+        (function(x,y){
+          var c=map[x+','+y];
+          var hq=!!HQ[x+','+y];
+          var b=document.createElement('button');
+          b.textContent=x+','+y;
+          b.title=(hq?'城':c?(c.owner==='0'?'自':c.owner==='1'?'敵':'空'):'?')+' ('+x+','+y+')';
+          var off=(y%2)?cw/2:0;
+          var bg=hq?'#e6c200':c?(c.owner==='0'?'#e21b3c':c.owner==='1'?'#1368ce':'#444'):'#222';
+          b.style.cssText='position:absolute;left:'+(x*cw+off)+'px;top:'+(y*rowH)+'px;width:'+cw+'px;height:'+ch+'px;padding:0;border:3px solid #111;cursor:pointer;font:9px monospace;line-height:1;color:#fff;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);background:'+bg+';'+(c||hq?'':'opacity:.5');
+          b.onclick=function(){if(sendXY(x,y))toast('送信 ('+x+','+y+')','#2ecc71');};
+          g.appendChild(b);
+        })(x,y);
+      }
+    }
+  }
+
+  $('hexRe').onclick=draw;
+  $('hexGo').onclick=function(){
+    var v=$('hexXY').value.trim();
+    var p=v.split(',');
+    var x=parseInt(p[0],10),y=parseInt(p[1],10);
+    if(isNaN(x)||isNaN(y)){toast('x,y で入力','#e74c3c');return;}
+    if(sendXY(x,y))toast('送信 ('+x+','+y+')','#2ecc71');
+  };
+  $('hexAuto').onclick=function(){
+    var b=$('hexAuto');
+    if(S.auto){
+      clearInterval(S.auto);S.auto=null;
+      b.textContent='オートテイク OFF';b.style.background='#2ecc71';
+      toast('オートテイク OFF','#e67e22');return;
+    }
+    var sec=parseFloat($('hexDelay').value);
+    if(isNaN(sec)||sec<=0){toast('間隔(秒)を正の数で入力','#e74c3c');return;}
+    b.textContent='オートテイク ON';b.style.background='#e74c3c';
+    toast('ランダムオートテイク ON '+sec+'s','#2ecc71');
+    S.auto=setInterval(function(){
+      var p=pickRandom();
+      if(!sendXY(p[0],p[1])){
+        clearInterval(S.auto);S.auto=null;
+        b.textContent='オートテイク OFF';b.style.background='#2ecc71';
+      }
+    },sec*1000);
+  };
+  draw();
+
+  window.__hexOv=root;
+  if(typeof window.xmiIOL.onCleanup==='function'){
+    window.xmiIOL.onCleanup(function(){
+      try{
+        if(S.auto){clearInterval(S.auto);S.auto=null;}
+        if(window.__hexOv&&window.__hexOv.parentNode)window.__hexOv.parentNode.removeChild(window.__hexOv);
+        window.__hexOv=null;
+      }catch(_){}
+    });
+  }
+})();

@@ -17,7 +17,6 @@
   ];
 
   var profiles = [];
-  var currentThemes = null;
 
   function ensureFontLink() {
     var link = document.getElementById('xmiIOLFont');
@@ -54,6 +53,9 @@
   }
 
   function getWallpaperVideo() {
+    if (window.xmiIOL && typeof window.xmiIOL.getBg === 'function') {
+      return window.xmiIOL.getBg();
+    }
     return document.querySelector('video[data-my-bg="1"]');
   }
   function getAvatarImg() {
@@ -177,25 +179,6 @@
   islandProfile.appendChild(statusEl);
   panel.appendChild(islandProfile);
 
-  var islandInfo = makeIsland();
-  var infoLabelRow = makeRow();
-  infoLabelRow.appendChild(makeLabel('適用内容'));
-  islandInfo.appendChild(infoLabelRow);
-  var infoCard = document.createElement('div');
-  infoCard.style.cssText = [
-    'padding:6px 8px','border-radius:4px',
-    'background:rgba(255,255,255,0.55)',
-    'border:1px solid rgba(30,41,59,0.16)',
-    'backdrop-filter:blur(2px) saturate(100%)',
-    '-webkit-backdrop-filter:blur(2px) saturate(100%)',
-    'font-size:10px','line-height:1.4','color:#1e3a8a',
-    'white-space:pre-wrap','word-break:break-word',
-    'max-height:160px','overflow-y:auto'
-  ].join(';');
-  infoCard.textContent = '(待機中)';
-  islandInfo.appendChild(infoCard);
-  panel.appendChild(islandInfo);
-
   function refreshProfileSelect() {
     profileSelect.innerHTML = '';
     if (profiles.length === 0) {
@@ -224,16 +207,14 @@
   function loadProfileAt(idx) {
     if (idx < 0 || idx >= profiles.length) return;
     var item = profiles[idx];
-    infoCard.textContent = 'yaml を取得中: ' + item.url;
+    statusEl.textContent = 'yaml を取得中: ' + item.url;
     fetchThemeYaml(item.url).then(function (text) {
       var theme = parseThemeYaml(text);
-      currentThemes = theme;
       applyTheme(theme);
       statusEl.textContent = 'プロファイル「' + item.title + '」を適用しました';
-      infoCard.textContent = JSON.stringify(theme, null, 2);
       try { localStorage.setItem(ACTIVE_KEY, item.url); } catch (e) {}
     }).catch(function (err) {
-      infoCard.textContent = 'yaml 取得失敗: ' + (err && err.message ? err.message : err);
+      statusEl.textContent = 'yaml 取得失敗: ' + (err && err.message ? err.message : err);
     });
   }
 
@@ -266,7 +247,7 @@
         startInitial();
         return profiles;
       }).catch(function (err) {
-        infoCard.textContent = 'プロファイル一覧取得失敗: ' + (err && err.message ? err.message : err);
+        statusEl.textContent = 'プロファイル一覧取得失敗: ' + (err && err.message ? err.message : err);
         refreshProfileSelect();
         return profiles;
       });
@@ -310,7 +291,6 @@
     isVideoUrl: isVideoUrl,
     getProfiles: function () { return profiles; },
     loadProfiles: loadProfiles,
-    getCurrentTheme: function () { return currentThemes; },
     panel: panel,
     destroy: function () {
       if (panel) panel.innerHTML = '';

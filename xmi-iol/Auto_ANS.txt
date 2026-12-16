@@ -6,30 +6,30 @@
   const $=s=>document.querySelector(s);
   const $$=s=>Array.prototype.slice.call(document.querySelectorAll(s));
 
-  if(!document.getElementById('kALootFont')){
+  if(!document.getElementById('xmiIOLFont')){
     const lk=document.createElement('link');
-    lk.id='kALootFont';lk.rel='stylesheet';
+    lk.id='xmiIOLFont';lk.rel='stylesheet';
     lk.href='https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap';
     document.head.appendChild(lk);
   }
 
-  if(window.__kALootAITimer)clearInterval(window.__kALootAITimer);
-  if(window.__kALootInfoTimer)clearInterval(window.__kALootInfoTimer);
-  if(window.__kALootAvatarObserver)window.__kALootAvatarObserver.disconnect();
+  if(window.__xmiIOLAutoTimer)clearInterval(window.__xmiIOLAutoTimer);
+  if(window.__xmiIOLInfoTimer)clearInterval(window.__xmiIOLInfoTimer);
+  if(window.__xmiIOLAvatarObserver)window.__xmiIOLAvatarObserver.disconnect();
 
   var COL = {
     text:        '#1e293b',
     subText:     '#334155',
     label:       '#475569',
     accent:      '#0369a1',
-    accentSoft:  '#0c4a6e',
     answer:      '#92400e',
     ok:          '#166534',
     danger:      '#991b1b',
     info:        '#1e3a8a',
     glassBg:     'rgba(255,255,255,0.55)',
     glassBgHover:'rgba(255,255,255,0.75)',
-    glassBorder: 'rgba(30,41,59,0.16)'
+    glassBorder: 'rgba(30,41,59,0.16)',
+    divider:     'rgba(30,41,59,0.10)'
   };
 
   function detect(){
@@ -190,9 +190,9 @@
 
   const panel=window.xmiIOL.addTab('auto','Auto ANS');
   panel.innerHTML='';
-  panel.style.cssText='font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text;
+  panel.style.cssText='font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text+';padding:0;';
 
-  const aiState=window.__kALootAIState||(window.__kALootAIState={
+  const aiState=window.__xmiIOLAutoState||(window.__xmiIOLAutoState={
     auto:true,delayMin:0.2,delayMax:1.2,accuracy:100,
     lastQ:null,pending:false,failed:{},failCount:{},
     lastQuizIdx:null,lastMultiPicks:null,lastOpenEndedText:null,
@@ -200,134 +200,230 @@
     lastExaQuery:null,lastExaContext:null
   });
 
-  const ansStatus=document.createElement('div');
-  ansStatus.style.cssText='font-size:11px;color:'+COL.accent+';margin-bottom:4px;letter-spacing:0.03em;font-weight:bold';
-  const ansBox=document.createElement('div');
-  ansBox.style.cssText='margin-top:6px;padding:6px 8px;border-radius:7px;background:'+COL.glassBg+';border:1px solid '+COL.glassBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:'+COL.answer+';max-height:100px;overflow-y:auto';
-  function renderAns(status,body){ansStatus.textContent='● '+status;ansBox.textContent=body||'';}
+  var root=document.createElement('div');
+  root.style.cssText='width:100%;box-sizing:border-box;font-size:12px;font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text+';';
+  panel.appendChild(root);
 
-  function mkRow(label,node){
+  function divider(){
+    var d=document.createElement('div');
+    d.style.cssText='height:1px;background:'+COL.divider+';margin:6px 0;';
+    return d;
+  }
+  function row(label){
     var r=document.createElement('div');
-    r.style.cssText='display:flex;align-items:center;gap:6px;margin-bottom:6px';
+    r.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;min-height:28px;box-sizing:border-box;';
     var l=document.createElement('span');
-    l.textContent=label;l.style.cssText='flex:0 0 96px;opacity:0.85;font-size:11px;letter-spacing:0.02em;color:'+COL.label;
-    r.appendChild(l);r.appendChild(node);return r;
+    l.textContent=label;
+    l.style.cssText='font-size:12px;color:'+COL.label+';letter-spacing:0.02em;';
+    r.appendChild(l);
+    return r;
   }
-  function mkToggle(key){
-    var s=document.createElement('select');
-    s.style.cssText='flex:1;padding:5px 8px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;cursor:pointer;font-family:"Zen Kurenaido",system-ui,sans-serif';
-    ['true','false'].forEach(function(v){var o=document.createElement('option');o.value=v;o.textContent=v;o.style.color='#000';s.appendChild(o)});
-    s.value=String(aiState[key]);
-    s.addEventListener('change',function(){aiState[key]=s.value==='true'});
-    return s;
+  function gearBtn(){
+    var b=document.createElement('button');
+    b.textContent='⚙';
+    b.style.cssText='flex:0 0 auto;width:22px;height:22px;line-height:20px;text-align:center;padding:0;border:1px solid '+COL.glassBorder+';border-radius:6px;background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.label+';font-size:12px;cursor:pointer;outline:none;';
+    b.addEventListener('mouseenter',function(){b.style.background=COL.glassBgHover});
+    b.addEventListener('mouseleave',function(){b.style.background=COL.glassBg});
+    return b;
   }
-  function mkNum(key){
-    var s=document.createElement('input');s.type='number';s.step='0.1';s.min='0';s.value=String(aiState[key]);
-    s.style.cssText='flex:1;min-width:0;width:100%;box-sizing:border-box;padding:4px 6px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif';
-    s.addEventListener('change',function(){aiState[key]=Number(s.value)||0});
-    return s;
+  function glassSwitch(checked,onChange){
+    var wrap=document.createElement('button');
+    wrap.type='button';
+    wrap.style.cssText='flex:0 0 auto;width:38px;height:20px;border-radius:10px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);position:relative;cursor:pointer;outline:none;padding:0;transition:background .2s;';
+    var knob=document.createElement('span');
+    knob.style.cssText='position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:'+COL.text+';transition:left .2s,background .2s;';
+    wrap.appendChild(knob);
+    function render(){
+      if(checked){
+        knob.style.left='20px';
+        knob.style.background=COL.accent;
+        wrap.style.background=COL.glassBgHover;
+      }else{
+        knob.style.left='2px';
+        knob.style.background=COL.text;
+        wrap.style.background=COL.glassBg;
+      }
+    }
+    render();
+    wrap.addEventListener('click',function(){
+      checked=!checked;
+      render();
+      if(typeof onChange==='function')onChange(checked);
+    });
+    return wrap;
   }
-  function mkRange(key,min,max,step){
-    var s=document.createElement('input');
-    s.type='range';s.min=String(min);s.max=String(max);s.step=String(step);s.value=String(aiState[key]);
-    s.style.cssText='flex:1;accent-color:'+COL.accent;
-    var v=document.createElement('span');
-    v.textContent=aiState[key];v.style.cssText='flex:0 0 48px;text-align:right;color:'+COL.accent+';font-weight:bold;font-size:12px';
-    s.addEventListener('input',function(){aiState[key]=Number(s.value);v.textContent=String(aiState[key])});
-    var c=document.createElement('div');
-    c.style.cssText='display:flex;flex:1;align-items:center;gap:8px';
-    c.appendChild(s);c.appendChild(v);return c;
+  function glassSlider(min,max,step,value,onInput,onChange){
+    var wrap=document.createElement('div');
+    wrap.style.cssText='position:relative;flex:1;height:16px;display:flex;align-items:center;';
+    var track=document.createElement('div');
+    track.style.cssText='position:absolute;left:0;right:0;height:4px;border-radius:2px;background:'+COL.divider+';';
+    wrap.appendChild(track);
+    var fill=document.createElement('div');
+    fill.style.cssText='position:absolute;left:0;height:4px;border-radius:2px;background:'+COL.accent+';';
+    wrap.appendChild(fill);
+    var input=document.createElement('input');
+    input.type='range';input.min=String(min);input.max=String(max);input.step=String(step);input.value=String(value);
+    input.style.cssText='position:relative;width:100%;margin:0;background:transparent;appearance:none;-webkit-appearance:none;outline:none;cursor:pointer;z-index:2;';
+    var style=document.createElement('style');
+    style.textContent='.'+('xmiiol-slider-'+Math.random().toString(36).slice(2))+':hover{}';
+    wrap.appendChild(input);
+    function updateFill(){
+      var p=(Number(input.value)-min)/(max-min);
+      if(!isFinite(p))p=0;
+      p=Math.max(0,Math.min(1,p));
+      fill.style.width=(p*100)+'%';
+    }
+    updateFill();
+    input.addEventListener('input',function(){updateFill();if(typeof onInput==='function')onInput(Number(input.value));});
+    input.addEventListener('change',function(){updateFill();if(typeof onChange==='function')onChange(Number(input.value));});
+    return {el:wrap,input:input,update:function(v){input.value=String(v);updateFill();}};
   }
+
+  // --- ヘッダー ---
+  var rAuto=row('AutoAnswer');
+  var rightAuto=document.createElement('div');
+  rightAuto.style.cssText='display:flex;align-items:center;gap:6px;';
+  var gAuto=gearBtn();
+  var swAuto=glassSwitch(aiState.auto,function(v){aiState.auto=v;});
+  rightAuto.appendChild(gAuto);rightAuto.appendChild(swAuto);
+  rAuto.appendChild(rightAuto);
+  root.appendChild(rAuto);
+  root.appendChild(divider());
+
+  // --- 遅延 ---
+  var rDelay=row('Delay');
+  var rightDelay=document.createElement('div');
+  rightDelay.style.cssText='display:flex;align-items:center;gap:6px;';
+  var gDelay=gearBtn();
+  var swDelay=glassSwitch(true,function(){});
+  rightDelay.appendChild(gDelay);rightDelay.appendChild(swDelay);
+  rDelay.appendChild(rightDelay);
+  root.appendChild(rDelay);
+
+  var delayWrap=document.createElement('div');
+  delayWrap.style.cssText='padding:0 8px 6px 8px;';
+  var delayRange=glassSlider(0,3,0.1,aiState.delayMin,function(v){aiState.delayMin=v;},function(v){aiState.delayMin=v;});
+  delayWrap.appendChild(delayRange.el);
+  root.appendChild(delayWrap);
+
+  var delayValRow=document.createElement('div');
+  delayValRow.style.cssText='display:flex;align-items:center;justify-content:space-between;padding:0 8px 6px 8px;font-size:11px;color:'+COL.label+';';
+  var delayVal=document.createElement('span');
+  delayVal.textContent='Range '+aiState.delayMin+' - '+aiState.delayMax+'s';
+  delayValRow.appendChild(delayVal);
+  root.appendChild(delayValRow);
+
+  // 上限スライダー
+  var delayWrap2=document.createElement('div');
+  delayWrap2.style.cssText='padding:0 8px 6px 8px;';
+  var delayRange2=glassSlider(0,3,0.1,aiState.delayMax,function(v){aiState.delayMax=v;},function(v){aiState.delayMax=v;});
+  delayWrap2.appendChild(delayRange2.el);
+  root.appendChild(delayWrap2);
+
+  root.appendChild(divider());
+
+  // --- 精度 ---
+  var rAcc=row('Accuracy');
+  var accVal=document.createElement('span');
+  accVal.textContent=aiState.accuracy+'%';
+  accVal.style.cssText='font-size:11px;color:'+COL.accent+';font-weight:bold;';
+  rAcc.appendChild(accVal);
+  root.appendChild(rAcc);
+
+  var accWrap=document.createElement('div');
+  accWrap.style.cssText='padding:0 8px 6px 8px;';
+  var accRange=glassSlider(0,100,1,aiState.accuracy,function(v){aiState.accuracy=v;accVal.textContent=v+'%';},function(v){aiState.accuracy=v;accVal.textContent=v+'%';});
+  accWrap.appendChild(accRange.el);
+  root.appendChild(accWrap);
+
+  root.appendChild(divider());
+
+  // --- ステータス ---
+  var ansStatus=document.createElement('div');
+  ansStatus.style.cssText='padding:6px 8px 2px 8px;font-size:11px;color:'+COL.accent+';letter-spacing:0.03em;font-weight:bold;';
+  const ansBox=document.createElement('div');
+  ansBox.style.cssText='margin:4px 8px 6px 8px;padding:6px 8px;border-radius:7px;background:'+COL.glassBg+';border:1px solid '+COL.glassBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:'+COL.answer+';max-height:100px;overflow-y:auto;';
+  function renderAns(status,body){ansStatus.textContent='● '+status;ansBox.textContent=body||'';}
+  root.appendChild(ansStatus);
+  root.appendChild(ansBox);
+  renderAns('待機中','AI回答: (待機中)');
+
+  root.appendChild(divider());
+
+  // --- アバター ---
+  var rAv=row('Avatar');
+  var gAv=gearBtn();
+  rAv.appendChild(gAv);
+  root.appendChild(rAv);
+
+  var avatarRow=document.createElement('div');
+  avatarRow.style.cssText='display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:0 8px 6px 8px;';
+  const avatarInput=document.createElement('input');
+  avatarInput.type='text';avatarInput.placeholder='画像URL';
+  avatarInput.style.cssText='flex:1;min-width:80px;box-sizing:border-box;padding:4px 6px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif;';
+  avatarRow.appendChild(avatarInput);
+  const avatarFile=document.createElement('input');
+  avatarFile.type='file';avatarFile.accept='image/*';avatarFile.style.cssText='display:none;';
+  avatarRow.appendChild(avatarFile);
   function mkBtn(txt){
     var b=document.createElement('button');b.textContent=txt;
-    b.style.cssText='flex:0 0 auto;padding:4px 10px;border:1px solid '+COL.glassBorder+';border-radius:7px;background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,border-color .2s,transform .1s;outline:none';
+    b.style.cssText='flex:0 0 auto;padding:4px 10px;border:1px solid '+COL.glassBorder+';border-radius:7px;background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,transform .1s;outline:none;';
     b.addEventListener('mouseenter',function(){b.style.background=COL.glassBgHover});
     b.addEventListener('mouseleave',function(){b.style.background=COL.glassBg});
     b.addEventListener('mousedown',function(){b.style.transform='scale(0.97)'});
     b.addEventListener('mouseup',function(){b.style.transform='scale(1)'});
     return b;
   }
-
-  const aiPanel=document.createElement('div');
-  aiPanel.style.cssText='font-size:12px;font-family:"Zen Kurenaido",system-ui,sans-serif';
-  aiPanel.appendChild(mkRow('自動回答モード',mkToggle('auto')));
-  aiPanel.appendChild(mkRow('遅延 下限〜上限(秒)',(function(){
-    var c=document.createElement('div');
-    c.style.cssText='display:flex;flex:1;gap:6px;align-items:center';
-    c.appendChild(mkNum('delayMin'));
-    var t=document.createElement('span');t.textContent='〜';t.style.color=COL.label;c.appendChild(t);
-    c.appendChild(mkNum('delayMax'));
-    return c;
-  })()));
-  aiPanel.appendChild(mkRow('回答精度(%)',mkRange('accuracy',0,100,1)));
-  panel.appendChild(aiPanel);
-  panel.appendChild(ansStatus);
-  panel.appendChild(ansBox);
-  renderAns('待機中','AI回答: (待機中)');
-
-  const avatarPanel=document.createElement('div');
-  avatarPanel.style.cssText='margin-top:8px;padding-top:6px;border-top:1px solid '+COL.glassBorder+';font-size:11px;font-family:"Zen Kurenaido",system-ui,sans-serif';
-  panel.appendChild(avatarPanel);
-  const avatarLabel=document.createElement('div');
-  avatarLabel.textContent='アバター画像変更';
-  avatarLabel.style.cssText='font-size:12px;font-weight:bold;color:'+COL.accent+';margin-bottom:8px;letter-spacing:0.04em;opacity:0.95';
-  avatarPanel.appendChild(avatarLabel);
-  const avatarRow=document.createElement('div');
-  avatarRow.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
-  avatarPanel.appendChild(avatarRow);
-  const avatarInput=document.createElement('input');
-  avatarInput.type='text';avatarInput.placeholder='画像URL';
-  avatarInput.style.cssText='flex:1;min-width:80px;box-sizing:border-box;padding:4px 6px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif';
-  avatarRow.appendChild(avatarInput);
-  const avatarFile=document.createElement('input');
-  avatarFile.type='file';avatarFile.accept='image/*';avatarFile.style.cssText='display:none';
-  avatarRow.appendChild(avatarFile);
   const avatarFileBtn=mkBtn('選択');
   const avatarApply=mkBtn('適用');
   const avatarDefaultBtn=mkBtn('デフォルト');
   avatarRow.appendChild(avatarFileBtn);avatarRow.appendChild(avatarApply);avatarRow.appendChild(avatarDefaultBtn);
+  root.appendChild(avatarRow);
+
+  root.appendChild(divider());
+
+  // --- 情報パネル ---
+  const infoPanel=document.createElement('div');
+  infoPanel.style.cssText='margin:0 8px 8px 8px;padding:6px 8px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:10px;line-height:1.4;color:'+COL.info+';white-space:pre-wrap;word-break:break-all;max-height:80px;overflow-y:auto;';
+  infoPanel.textContent='入力パラメータ: (待機中)';
+  root.appendChild(infoPanel);
 
   function getAvatarContainers(){return Array.prototype.slice.call(document.querySelectorAll('[class*="avatar__AvatarContainer"]'))}
-  function removeReplacedAvatar(){getAvatarContainers().forEach(function(el){Array.prototype.slice.call(el.querySelectorAll('img[data-kaloot-avatar="1"]')).forEach(function(n){n.remove()})})}
+  function removeReplacedAvatar(){getAvatarContainers().forEach(function(el){Array.prototype.slice.call(el.querySelectorAll('img[data-xmiiol-avatar="1"]')).forEach(function(n){n.remove()})})}
   function applyAvatarTo(el,url){
-    var cur=el.querySelector('img[data-kaloot-avatar="1"]');
+    var cur=el.querySelector('img[data-xmiiol-avatar="1"]');
     if(cur){if(cur.getAttribute('src')===url)return;cur.remove()}
     var img=document.createElement('img');
-    img.src=url;img.alt='avatar';img.setAttribute('data-kaloot-avatar','1');
+    img.src=url;img.alt='avatar';img.setAttribute('data-xmiiol-avatar','1');
     img.style.cssText='position:absolute;top:0;left:0;width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;aspect-ratio:1/1;display:block;pointer-events:none;z-index:2';
     el.style.position='relative';el.style.overflow='hidden';el.appendChild(img);
   }
   function applyAvatar(url){
-    window.__kALootAvatarUrl=url;
+    window.__xmiIOLAvatarUrl=url;
     (function attempt(retry){
       var els=getAvatarContainers();
       if(!els.length){if(retry>0)setTimeout(function(){attempt(retry-1)},150);return}
       els.forEach(function(el){applyAvatarTo(el,url)});
     })(5);
   }
-  function restoreDefault(){window.__kALootAvatarUrl=null;removeReplacedAvatar()}
+  function restoreDefault(){window.__xmiIOLAvatarUrl=null;removeReplacedAvatar()}
   function ensureAvatar(){
-    if(!window.__kALootAvatarUrl)return;
+    if(!window.__xmiIOLAvatarUrl)return;
     getAvatarContainers().forEach(function(el){
-      var cur=el.querySelector('img[data-kaloot-avatar="1"]');
-      if(!cur||cur.getAttribute('src')!==window.__kALootAvatarUrl)applyAvatarTo(el,window.__kALootAvatarUrl);
+      var cur=el.querySelector('img[data-xmiiol-avatar="1"]');
+      if(!cur||cur.getAttribute('src')!==window.__xmiIOLAvatarUrl)applyAvatarTo(el,window.__xmiIOLAvatarUrl);
     });
   }
   function startObserver(){
-    if(window.__kALootAvatarObserver)window.__kALootAvatarObserver.disconnect();
-    window.__kALootAvatarObserver=new MutationObserver(function(){if(window.__kALootAvatarUrl)ensureAvatar()});
-    window.__kALootAvatarObserver.observe(document.body,{childList:true,subtree:true});
+    if(window.__xmiIOLAvatarObserver)window.__xmiIOLAvatarObserver.disconnect();
+    window.__xmiIOLAvatarObserver=new MutationObserver(function(){if(window.__xmiIOLAvatarUrl)ensureAvatar()});
+    window.__xmiIOLAvatarObserver.observe(document.body,{childList:true,subtree:true});
   }
   avatarFile.addEventListener('change',function(){var f=avatarFile.files&&avatarFile.files[0];if(f){var fr=new FileReader();fr.onload=function(){if(fr.result)applyAvatar(fr.result)};fr.readAsDataURL(f)}try{avatarFile.value=''}catch(_){}});
   avatarFileBtn.addEventListener('click',function(){try{avatarFile.value=''}catch(_){}avatarFile.click()});
   avatarApply.addEventListener('click',function(){var url=avatarInput.value.trim();if(url)applyAvatar(url)});
   avatarDefaultBtn.addEventListener('click',restoreDefault);
   startObserver();
-
-  const infoPanel=document.createElement('div');
-  infoPanel.style.cssText='margin-top:6px;padding:6px 8px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:10px;line-height:1.4;color:'+COL.info+';white-space:pre-wrap;word-break:break-all;max-height:80px;overflow-y:auto;font-family:"Zen Kurenaido",system-ui,sans-serif';
-  infoPanel.textContent='入力パラメータ: (待機中)';
-  panel.appendChild(infoPanel);
 
   function refreshInfoPanel(){
     var t=detect();var lines=[];
@@ -378,7 +474,7 @@
     d.textContent=msg;
     Object.assign(d.style,{
       position:'fixed',right:'16px',bottom:'16px',zIndex:'2147483647',
-      background: ok ? COL.glassBg : COL.glassBg,
+      background: COL.glassBg,
       border:'1px solid '+(ok ? COL.ok : COL.danger),
       backdropFilter:'blur(2px) saturate(100%)',
       webkitBackdropFilter:'blur(2px) saturate(100%)',
@@ -713,23 +809,23 @@
     };
 
     hub.add(handler);
-    window.__kALootWsHandler = handler;
+    window.__xmiIOLAutoWsHandler = handler;
   })();
 
-  window.__kALootAITimer=setInterval(function(){if(isTyping())return;checkQuestion()},800);
-  window.__kALootInfoTimer=setInterval(refreshInfoPanel,400);
+  window.__xmiIOLAutoTimer=setInterval(function(){if(isTyping())return;checkQuestion()},800);
+  window.__xmiIOLInfoTimer=setInterval(refreshInfoPanel,400);
   setTimeout(checkQuestion,300);
   setTimeout(refreshInfoPanel,200);
 
   window.xmiIOL.onCleanup(function(){
-    if(window.__kALootAITimer)clearInterval(window.__kALootAITimer);
-    if(window.__kALootInfoTimer)clearInterval(window.__kALootInfoTimer);
-    if(window.__kALootAvatarObserver)window.__kALootAvatarObserver.disconnect();
+    if(window.__xmiIOLAutoTimer)clearInterval(window.__xmiIOLAutoTimer);
+    if(window.__xmiIOLInfoTimer)clearInterval(window.__xmiIOLInfoTimer);
+    if(window.__xmiIOLAvatarObserver)window.__xmiIOLAvatarObserver.disconnect();
 
     var hub = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
-    if(hub && typeof hub.remove === 'function' && window.__kALootWsHandler){
-      try{ hub.remove(window.__kALootWsHandler); }catch(_){}
-      window.__kALootWsHandler = null;
+    if(hub && typeof hub.remove === 'function' && window.__xmiIOLAutoWsHandler){
+      try{ hub.remove(window.__xmiIOLAutoWsHandler); }catch(_){}
+      window.__xmiIOLAutoWsHandler = null;
     }
   });
 })();

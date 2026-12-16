@@ -4,45 +4,36 @@
     console.warn('[RR Booster] xmi-iol not loaded');
     return;
   }
-  var S=window.__khoS||{};
-  window.__khoS=S;
+  var S=window.__xmiIOLRRState||{};
+  window.__xmiIOLRRState=S;
   S.on=true;S.ws=null;S.cid=null;S.gid=null;S.nid=0;
 
-  // Zen Kurenaido フォント（Auto ANS と共有）
-  if(!document.getElementById('kALootFont')){
+  if(!document.getElementById('xmiIOLFont')){
     var lk=document.createElement('link');
-    lk.id='kALootFont';lk.rel='stylesheet';
+    lk.id='xmiIOLFont';lk.rel='stylesheet';
     lk.href='https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap';
     document.head.appendChild(lk);
   }
 
-  // カラーパレット（白を避け、濃スレート系で統一）
   var COL = {
     text:         '#1e293b',
     label:        '#475569',
     accent:       '#0369a1',
-    danger:       '#7f1d1d',
-    dangerBg:     'rgba(231,76,60,0.18)',
-    dangerBgHover:'rgba(231,76,60,0.30)',
-    dangerBorder: 'rgba(231,76,60,0.40)',
     glassBg:      'rgba(255,255,255,0.55)',
-    glassBorder:  'rgba(30,41,59,0.18)',
+    glassBgHover: 'rgba(255,255,255,0.75)',
+    glassBorder:  'rgba(30,41,59,0.16)',
+    divider:      'rgba(30,41,59,0.10)',
     okText:       '#166534',
-    okBg:         'rgba(220,252,231,0.85)',
-    okBorder:     'rgba(22,101,52,0.40)',
-    failText:     '#991b1b',
-    failBg:       'rgba(254,226,226,0.85)',
-    failBorder:   'rgba(153,27,27,0.40)'
+    failText:     '#991b1b'
   };
 
   function toast(m,c){
     var t=document.createElement('div');
     t.textContent=m;
-    var bg,fg,bd;
-    if(c==='ok'){bg=COL.okBg;fg=COL.okText;bd=COL.okBorder;}
-    else if(c==='fail'){bg=COL.failBg;fg=COL.failText;bd=COL.failBorder;}
-    else {bg='rgba(255,255,255,0.85)';fg=COL.text;bd=COL.glassBorder;}
-    t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:'+bg+';border:2px solid '+bd+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+fg+';padding:8px 14px;border-radius:7px;z-index:2147483647;font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:12px;font-weight:bold;box-shadow:0 4px 16px rgba(0,0,0,.25);';
+    var fg = COL.text;
+    if(c==='ok') fg=COL.okText;
+    else if(c==='fail') fg=COL.failText;
+    t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:'+COL.glassBg+';border:1px solid '+COL.glassBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+fg+';padding:8px 14px;border-radius:7px;z-index:2147483647;font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:12px;font-weight:bold;box-shadow:0 4px 16px rgba(0,0,0,.25);';
     document.body.appendChild(t);
     setTimeout(function(){t.remove();},2000);
   }
@@ -67,56 +58,95 @@
   }
   window.kahoot={state:S};
 
-  // ===== メイン側の WebSocket フックにハンドラ登録 =====
-  // 自前で WebSocket.prototype を書き換えず、一元フックに乗る
   var hub = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
   var wsHandler = null;
   if(hub && typeof hub.add==='function'){
     wsHandler = function(type, ws, data){
-      // send / message の両方を解析（コントローラ送信で S.ws を取得するため）
       if((type==='send'||type==='message') && typeof data==='string'){
         ex(data, ws);
       }
     };
     hub.add(wsHandler);
-    window.__khoWsHandler = wsHandler;
+    window.__xmiIOLRRWsHandler = wsHandler;
   } else {
     console.warn('[RR Booster] __xmiIOL_WS not available');
   }
 
   var panel=window.xmiIOL.addTab('kho','RR Booster');
   panel.innerHTML='';
-  panel.style.cssText='font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text;
+  panel.style.cssText='font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text+';padding:0;';
 
-  var el=document.createElement('div');
-  el.id='kho';
-  el.style.cssText='width:100%;box-sizing:border-box;color:'+COL.text+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:12px;';
+  var root=document.createElement('div');
+  root.style.cssText='width:100%;box-sizing:border-box;font-size:12px;font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text+';';
+  panel.appendChild(root);
 
-  // タイトル
-  var title=document.createElement('div');
-  title.textContent='RR Booster';
-  title.style.cssText='font-size:13px;font-weight:bold;color:'+COL.accent+';margin-bottom:6px;letter-spacing:0.04em;';
-  el.appendChild(title);
+  function divider(){
+    var d=document.createElement('div');
+    d.style.cssText='height:1px;background:'+COL.divider+';margin:6px 0;';
+    return d;
+  }
+  function row(label){
+    var r=document.createElement('div');
+    r.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;min-height:28px;box-sizing:border-box;';
+    var l=document.createElement('span');
+    l.textContent=label;
+    l.style.cssText='font-size:12px;color:'+COL.label+';letter-spacing:0.02em;';
+    r.appendChild(l);
+    return r;
+  }
+  function gearBtn(){
+    var b=document.createElement('button');
+    b.textContent='⚙';
+    b.style.cssText='flex:0 0 auto;width:22px;height:22px;line-height:20px;text-align:center;padding:0;border:1px solid '+COL.glassBorder+';border-radius:6px;background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.label+';font-size:12px;cursor:pointer;outline:none;';
+    b.addEventListener('mouseenter',function(){b.style.background=COL.glassBgHover});
+    b.addEventListener('mouseleave',function(){b.style.background=COL.glassBg});
+    return b;
+  }
+  function glassSwitch(checked,onChange){
+    var wrap=document.createElement('button');
+    wrap.type='button';
+    wrap.style.cssText='flex:0 0 auto;width:38px;height:20px;border-radius:10px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);position:relative;cursor:pointer;outline:none;padding:0;transition:background .2s;';
+    var knob=document.createElement('span');
+    knob.style.cssText='position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:'+COL.text+';transition:left .2s,background .2s;';
+    wrap.appendChild(knob);
+    function render(){
+      if(checked){
+        knob.style.left='20px';
+        knob.style.background=COL.accent;
+        wrap.style.background=COL.glassBgHover;
+      }else{
+        knob.style.left='2px';
+        knob.style.background=COL.text;
+        wrap.style.background=COL.glassBg;
+      }
+    }
+    render();
+    wrap.addEventListener('click',function(){
+      checked=!checked;
+      render();
+      if(typeof onChange==='function')onChange(checked);
+    });
+    return wrap;
+  }
 
-  // 区切り線
-  var hr=document.createElement('div');
-  hr.style.cssText='height:1px;background:'+COL.glassBorder+';margin-bottom:8px;';
-  el.appendChild(hr);
+  var rInf=row('InfinityCharge');
+  var rightInf=document.createElement('div');
+  rightInf.style.cssText='display:flex;align-items:center;gap:6px;';
+  var gInf=gearBtn();
+  var btnInf=document.createElement('button');
+  btnInf.textContent='実行';
+  btnInf.style.cssText='flex:0 0 auto;padding:2px 10px;border:1px solid '+COL.glassBorder+';border-radius:7px;background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:11px;cursor:pointer;outline:none;transition:background .2s,transform .1s;';
+  btnInf.addEventListener('mouseenter',function(){btnInf.style.background=COL.glassBgHover});
+  btnInf.addEventListener('mouseleave',function(){btnInf.style.background=COL.glassBg});
+  btnInf.addEventListener('mousedown',function(){btnInf.style.transform='scale(0.97)'});
+  btnInf.addEventListener('mouseup',function(){btnInf.style.transform='scale(1)'});
+  rightInf.appendChild(gInf);
+  rightInf.appendChild(btnInf);
+  rInf.appendChild(rightInf);
+  root.appendChild(rInf);
+  root.appendChild(divider());
 
-  // インフィニティチャージボタン（グラスモーフィズム＋危険色）
-  var infBtn=document.createElement('button');
-  infBtn.id='kinf';
-  infBtn.textContent='Infinity Charge';
-  infBtn.style.cssText='width:100%;padding:6px 10px;border:2px solid '+COL.dangerBorder+';border-radius:7px;background:'+COL.dangerBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.danger+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,transform .1s;outline:none;';
-  infBtn.addEventListener('mouseenter',function(){infBtn.style.background=COL.dangerBgHover;});
-  infBtn.addEventListener('mouseleave',function(){infBtn.style.background=COL.dangerBg;});
-  infBtn.addEventListener('mousedown',function(){infBtn.style.transform='scale(0.97)';});
-  infBtn.addEventListener('mouseup',function(){infBtn.style.transform='scale(1)';});
-  el.appendChild(infBtn);
-
-  panel.appendChild(el);
-
-  infBtn.onclick=function(){
+  btnInf.onclick=function(){
     if(!S.ws){toast('No WS','fail');return;}
     S.nid++;
     var msg=[{id:String(S.nid),channel:'/service/controller',data:{gameid:S.gid,type:'message',host:'kahoot.it',id:125,content:'null'},clientId:S.cid,ext:{}}];
@@ -124,18 +154,17 @@
     catch(e){toast('Fail','fail');}
   };
 
-  window.__khoUI=el;
+  window.__xmiIOLRRUI=root;
   if(typeof window.xmiIOL.onCleanup==='function'){
     window.xmiIOL.onCleanup(function(){
       try{
-        if(window.__khoUI&&window.__khoUI.parentNode)window.__khoUI.parentNode.removeChild(window.__khoUI);
-        window.__khoUI=null;
+        if(window.__xmiIOLRRUI&&window.__xmiIOLRRUI.parentNode)window.__xmiIOLRRUI.parentNode.removeChild(window.__xmiIOLRRUI);
+        window.__xmiIOLRRUI=null;
       }catch(_){}
-      // WebSocket ハンドラ解除
       var hub2 = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
-      if(hub2 && typeof hub2.remove==='function' && window.__khoWsHandler){
-        try{ hub2.remove(window.__khoWsHandler); }catch(_){}
-        window.__khoWsHandler=null;
+      if(hub2 && typeof hub2.remove==='function' && window.__xmiIOLRRWsHandler){
+        try{ hub2.remove(window.__xmiIOLRRWsHandler); }catch(_){}
+        window.__xmiIOLRRWsHandler=null;
       }
       S.on=false;
     });

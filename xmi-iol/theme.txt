@@ -33,6 +33,18 @@
   }
   ensureFontLink();
 
+  function ensureSiteFontForce() {
+    var st = document.getElementById('xmiIOLSiteFontForce');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = 'xmiIOLSiteFontForce';
+      st.textContent = '*,*::before,*::after{font-family:"Zen Kurenaido",sans-serif!important;}';
+      document.head.appendChild(st);
+    }
+    return st;
+  }
+  ensureSiteFontForce();
+
   function applyTopFont(fontFamily) {
     if (!fontFamily) return;
     var st = document.getElementById('xmiIOLFontOverride');
@@ -52,6 +64,74 @@
       fam = fam.split('&')[0].split(':')[0];
       return fam.trim();
     } catch (e) { return null; }
+  }
+
+  function makeSiteBackgroundTransparent() {
+    var b = document.querySelector('[data-functional-selector="theme-wrapper-background"]');
+    if (b) b.style.background = 'transparent';
+  }
+
+  function hexToHsl(hex) {
+    var h = String(hex).replace('#', '');
+    if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+    var r = parseInt(h.slice(0,2), 16) / 255;
+    var g = parseInt(h.slice(2,4), 16) / 255;
+    var b = parseInt(h.slice(4,6), 16) / 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b);
+    var hh = 0, s = 0, l = (max + min) / 2;
+    if (max !== min) {
+      var d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      switch (max) {
+        case r: hh = (g - b) / d + (g < b ? 6 : 0); break;
+        case g: hh = (b - r) / d + 2; break;
+        case b: hh = (r - g) / d + 4; break;
+      }
+      hh /= 6;
+    }
+    return { h: hh * 360, s: s * 100, l: l * 100 };
+  }
+
+  function hslToHex(h, s, l) {
+    h = ((h % 360) + 360) % 360;
+    s = Math.max(0, Math.min(100, s)) / 100;
+    l = Math.max(0, Math.min(100, l)) / 100;
+    var c = (1 - Math.abs(2 * l - 1)) * s;
+    var x = c * (1 - Math.abs((h / 60) % 2 - 1));
+    var m = l - c / 2;
+    var r = 0, g = 0, b = 0;
+    if (h < 60) { r = c; g = x; }
+    else if (h < 120) { r = x; g = c; }
+    else if (h < 180) { g = c; b = x; }
+    else if (h < 240) { g = x; b = c; }
+    else if (h < 300) { r = x; b = c; }
+    else { r = c; b = x; }
+    function toHex(v) {
+      var n = Math.round((v + m) * 255);
+      return ('0' + n.toString(16)).slice(-2);
+    }
+    return '#' + toHex(r) + toHex(g) + toHex(b);
+  }
+
+  function deriveColors(themeColor) {
+    var hsl = hexToHsl(themeColor);
+    var top = hslToHex(hsl.h, hsl.s, hsl.l);
+    var mid = hslToHex(hsl.h, hsl.s, hsl.l * 0.95);
+    var low = hslToHex(hsl.h, hsl.s, hsl.l * 0.90);
+    return { top: top, mid: mid, low: low };
+  }
+
+  function applyBottomBarGradient(themeColor) {
+    if (!themeColor) return;
+    var c = deriveColors(themeColor);
+    var grad = 'radial-gradient(circle at 20% 30%, ' + c.top + ' 0%, transparent 45%), '
+             + 'radial-gradient(circle at 75% 60%, ' + c.mid + ' 0%, transparent 50%), '
+             + 'radial-gradient(circle at 50% 85%, ' + c.low + ' 0%, transparent 45%), '
+             + 'linear-gradient(135deg, ' + c.mid + ' 0%, ' + c.top + ' 100%)';
+    document.querySelectorAll('div[class^="bottom-bar__Coloring"]').forEach(function (el) {
+      el.style.background = grad;
+      el.style.backgroundImage = grad;
+    });
   }
 
   function applyWallpaper(url) {
@@ -136,6 +216,8 @@
     if (themeObserver) return;
     themeObserver = new MutationObserver(function () {
       if (!currentTheme) return;
+      makeSiteBackgroundTransparent();
+      if (currentTheme.theme_color) applyBottomBarGradient(currentTheme.theme_color);
       if (currentTheme.icon_url) applyIcon(currentTheme.icon_url);
       if (currentTheme.xmiIOL_wallpaper_url) {
         applyWallpaper(currentTheme.xmiIOL_wallpaper_url);
@@ -149,12 +231,17 @@
   function applyTheme(theme) {
     if (!theme || typeof theme !== 'object') return;
     currentTheme = theme;
+
+    ensureSiteFontForce();
+    makeSiteBackgroundTransparent();
+
     if (theme.web_font) {
       var fontLink = ensureFontLink();
       fontLink.href = theme.web_font;
       var fam = extractFontFamily(theme.web_font);
       if (fam) applyTopFont('"' + fam + '", system-ui, sans-serif');
     }
+    if (theme.theme_color) applyBottomBarGradient(theme.theme_color);
     if (theme.icon_url) applyIcon(theme.icon_url);
     if (theme.xmiIOL_wallpaper_url) {
       applyWallpaper(theme.xmiIOL_wallpaper_url);
@@ -353,6 +440,9 @@
     applyWallpaper: applyWallpaper,
     applyWallpaperImage: applyWallpaperImage,
     applyIcon: applyIcon,
+    deriveColors: deriveColors,
+    applyBottomBarGradient: applyBottomBarGradient,
+    makeSiteBackgroundTransparent: makeSiteBackgroundTransparent,
     getProfiles: function () { return profiles; },
     loadProfiles: loadProfiles,
     panel: panel,

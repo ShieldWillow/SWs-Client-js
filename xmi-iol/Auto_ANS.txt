@@ -30,7 +30,8 @@
     glassBgHover:'rgba(255,255,255,0.75)',
     glassBorder: 'rgba(30,41,59,0.16)',
     islandBg:    'rgba(255,255,255,0.38)',
-    islandBorder:'rgba(30,41,59,0.14)'
+    islandBorder:'rgba(30,41,59,0.14)',
+    radius:      '4px'
   };
 
   function detect(){
@@ -207,7 +208,7 @@
 
   function island(){
     var d=document.createElement('div');
-    d.style.cssText='border-radius:9px;background:'+COL.islandBg+';border:1px solid '+COL.islandBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);padding:8px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;';
+    d.style.cssText='border-radius:'+COL.radius+';background:'+COL.islandBg+';border:1px solid '+COL.islandBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);padding:8px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;';
     return d;
   }
   function rowLabel(label){
@@ -222,9 +223,9 @@
   function glassSwitch(checked,onChange){
     var wrap=document.createElement('button');
     wrap.type='button';
-    wrap.style.cssText='flex:0 0 auto;width:40px;height:22px;border-radius:11px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);position:relative;cursor:pointer;outline:none;padding:0;transition:background .2s;';
+    wrap.style.cssText='flex:0 0 auto;width:40px;height:22px;border-radius:'+COL.radius+';border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);position:relative;cursor:pointer;outline:none;padding:0;transition:background .2s;';
     var knob=document.createElement('span');
-    knob.style.cssText='position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:'+COL.text+';transition:left .2s,background .2s;';
+    knob.style.cssText='position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:'+COL.radius+';background:'+COL.text+';transition:left .2s,background .2s;';
     wrap.appendChild(knob);
     function render(){
       if(checked){
@@ -248,7 +249,7 @@
   function glassNum(value,min,max,step,onChange){
     var s=document.createElement('input');
     s.type='number';s.min=String(min);s.max=String(max);s.step=String(step);s.value=String(value);
-    s.style.cssText='width:72px;box-sizing:border-box;padding:4px 6px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif;text-align:right;';
+    s.style.cssText='width:72px;box-sizing:border-box;padding:4px 6px;border-radius:'+COL.radius+';border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif;text-align:right;';
     s.addEventListener('change',function(){
       var v=Number(s.value);if(isNaN(v))v=min;
       v=Math.min(Math.max(v,min),max);
@@ -283,7 +284,7 @@
   }
   function mkBtn(txt){
     var b=document.createElement('button');b.textContent=txt;
-    b.style.cssText='flex:0 0 auto;min-height:28px;padding:5px 12px;border:1px solid '+COL.glassBorder+';border-radius:7px;background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,transform .1s;outline:none;';
+    b.style.cssText='flex:0 0 auto;min-height:28px;padding:5px 12px;border:1px solid '+COL.glassBorder+';border-radius:'+COL.radius+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,transform .1s;outline:none;';
     b.addEventListener('mouseenter',function(){b.style.background=COL.glassBgHover});
     b.addEventListener('mouseleave',function(){b.style.background=COL.glassBg});
     b.addEventListener('mousedown',function(){b.style.transform='scale(0.97)'});
@@ -340,7 +341,7 @@
   var ansStatus=document.createElement('div');
   ansStatus.style.cssText='font-size:11px;color:'+COL.accent+';letter-spacing:0.03em;font-weight:bold;';
   const ansBox=document.createElement('div');
-  ansBox.style.cssText='padding:6px 8px;border-radius:7px;background:'+COL.glassBg+';border:1px solid '+COL.glassBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:'+COL.answer+';max-height:100px;overflow-y:auto;';
+  ansBox.style.cssText='padding:6px 8px;border-radius:'+COL.radius+';background:'+COL.glassBg+';border:1px solid '+COL.glassBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:'+COL.answer+';max-height:100px;overflow-y:auto;';
   function renderAns(status,body){ansStatus.textContent='● '+status;ansBox.textContent=body||'';}
   isStatus.appendChild(ansStatus);
   isStatus.appendChild(ansBox);
@@ -356,7 +357,7 @@
   avatarRow.style.cssText='display:flex;gap:6px;align-items:center;flex-wrap:wrap;';
   const avatarInput=document.createElement('input');
   avatarInput.type='text';avatarInput.placeholder='画像URL';
-  avatarInput.style.cssText='flex:1;min-width:80px;box-sizing:border-box;padding:4px 6px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif;';
+  avatarInput.style.cssText='flex:1;min-width:80px;box-sizing:border-box;padding:4px 6px;border-radius:'+COL.radius+';border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif;';
   avatarRow.appendChild(avatarInput);
   const avatarFile=document.createElement('input');
   avatarFile.type='file';avatarFile.accept='image/*';avatarFile.style.cssText='display:none;';
@@ -375,7 +376,7 @@
   infoTitle.style.cssText='font-size:11px;color:'+COL.label+';';
   isInfo.appendChild(infoTitle);
   const infoPanel=document.createElement('div');
-  infoPanel.style.cssText='padding:6px 8px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:10px;line-height:1.4;color:'+COL.info+';white-space:pre-wrap;word-break:break-all;max-height:80px;overflow-y:auto;';
+  infoPanel.style.cssText='padding:6px 8px;border-radius:'+COL.radius+';border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:10px;line-height:1.4;color:'+COL.info+';white-space:pre-wrap;word-break:break-all;max-height:80px;overflow-y:auto;';
   infoPanel.textContent='(待機中)';
   isInfo.appendChild(infoPanel);
   root.appendChild(isInfo);
@@ -471,7 +472,7 @@
       backdropFilter:'blur(2px) saturate(100%)',
       webkitBackdropFilter:'blur(2px) saturate(100%)',
       color: ok ? COL.ok : COL.danger,
-      padding:'10px 16px',borderRadius:'7px',
+      padding:'10px 16px',borderRadius:COL.radius,
       fontFamily:'"Zen Kurenaido",system-ui,sans-serif',fontSize:'13px',
       boxShadow:'0 4px 16px rgba(0,0,0,.25)',opacity:'0',transition:'opacity .3s',
       pointerEvents:'none',maxWidth:'360px',lineHeight:'1.5',fontWeight:'bold'

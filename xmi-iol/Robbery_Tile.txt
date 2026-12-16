@@ -224,7 +224,6 @@
   isAuto.appendChild(delayRow);
   root.appendChild(isAuto);
 
-  // 六角形をSVGで描画（頂点を丸める）
   var NS='http://www.w3.org/2000/svg';
 
   function hexPoints(cx,cy,r){
@@ -241,24 +240,24 @@
     grid.innerHTML='';
     var map=buildMap();
 
-    // pointy-top 六角形
-    var R = 18;                         // 外接円半径
-    var hexW = Math.sqrt(3) * R;        // 横幅 ≈ 31.18
-    var hexH = 2 * R;                   // 高さ = 36
-    var stepX = hexW;                   // 横間隔
-    var stepY = R * 1.5;                // 縦間隔
-    var offsetX = hexW / 2;             // 奇数行の横ずれ
-    var round = 4;                      // 頂点丸め（stroke-linejoin用）
+    var R = 18;
+    var hexW = Math.sqrt(3) * R;
+    var hexH = 2 * R;
+    var stepX = hexW;
+    var stepY = R * 1.5;
+    var offsetX = hexW / 2;
+    var round = 4;
 
     var cols = 10, rows = 10;
-    var totalW = stepX * (cols - 1) + hexW + round * 2;
+    // 右端の奇数行が offsetX 分右にずれるため、+offsetX を忘れない
+    var totalW = stepX * (cols - 1) + hexW + offsetX + round * 2;
     var totalH = stepY * (rows - 1) + hexH + round * 2;
 
     var svg=document.createElementNS(NS,'svg');
     svg.setAttribute('width',totalW);
     svg.setAttribute('height',totalH);
     svg.setAttribute('viewBox','0 0 '+totalW+' '+totalH);
-    svg.style.cssText='display:block;margin:0 auto;';
+    svg.style.cssText='display:block;margin:0 auto;overflow:visible;';
 
     for(var y=0;y<rows;y++){
       for(var x=0;x<cols;x++){
@@ -296,7 +295,6 @@
             if(sendXY(x,y)) toast('送信 ('+x+','+y+')','ok');
           });
 
-          // title
           var title=document.createElementNS(NS,'title');
           title.textContent=(hq?'城':c?(c.owner==='0'?'自':c.owner==='1'?'敵':'空'):'?')+' ('+x+','+y+')';
           g.appendChild(title);

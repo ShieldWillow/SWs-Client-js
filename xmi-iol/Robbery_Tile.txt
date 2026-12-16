@@ -224,43 +224,90 @@
   isAuto.appendChild(delayRow);
   root.appendChild(isAuto);
 
-  // 正しいハニカム配置（pointy-top 50%/93% 25% 形状）
+  // 六角形をSVGで描画（頂点を丸める）
+  var NS='http://www.w3.org/2000/svg';
+
+  function hexPoints(cx,cy,r){
+    var pts=[];
+    for(var i=0;i<6;i++){
+      var ang=Math.PI/180*(60*i-30);
+      pts.push([cx+r*Math.cos(ang), cy+r*Math.sin(ang)]);
+    }
+    return pts.map(function(p){return p[0].toFixed(2)+','+p[1].toFixed(2);}).join(' ');
+  }
+
   function draw(){
     if(!grid)return;
     grid.innerHTML='';
     var map=buildMap();
 
-    // 六角形の寸法（clip-path 93% - 7% = 86% が実効幅）
-    var hexW = 36;                       // タイルの箱の幅
-    var hexH = 32;                       // タイルの箱の高さ
-    var effW = hexW * 0.86;              // 六角形の実効幅
-    var stepX = effW;                    // 横間隔（点と点が噛み合う）
-    var stepY = hexH * 0.75;             // 縦間隔（斜辺が噛み合う）
-    var offsetX = effW * 0.5;            // 奇数行の横ずれ
+    // pointy-top 六角形
+    var R = 18;                         // 外接円半径
+    var hexW = Math.sqrt(3) * R;        // 横幅 ≈ 31.18
+    var hexH = 2 * R;                   // 高さ = 36
+    var stepX = hexW;                   // 横間隔
+    var stepY = R * 1.5;                // 縦間隔
+    var offsetX = hexW / 2;             // 奇数行の横ずれ
+    var round = 4;                      // 頂点丸め（stroke-linejoin用）
 
     var cols = 10, rows = 10;
-    // コンテナサイズを盤面にぴったり合わせる（スクロールなし）
-    var totalW = stepX * (cols - 1) + hexW;
-    var totalH = stepY * (rows - 1) + hexH;
-    grid.style.cssText='position:relative;width:'+totalW+'px;height:'+totalH+'px;margin:0 auto;overflow:hidden;';
+    var totalW = stepX * (cols - 1) + hexW + round * 2;
+    var totalH = stepY * (rows - 1) + hexH + round * 2;
+
+    var svg=document.createElementNS(NS,'svg');
+    svg.setAttribute('width',totalW);
+    svg.setAttribute('height',totalH);
+    svg.setAttribute('viewBox','0 0 '+totalW+' '+totalH);
+    svg.style.cssText='display:block;margin:0 auto;';
 
     for(var y=0;y<rows;y++){
       for(var x=0;x<cols;x++){
         (function(x,y){
           var c=map[x+','+y];
           var hq=!!HQ[x+','+y];
-          var b=document.createElement('button');
-          b.textContent=x+','+y;
-          b.title=(hq?'城':c?(c.owner==='0'?'自':c.owner==='1'?'敵':'空'):'?')+' ('+x+','+y+')';
-          var left = x * stepX + ((y % 2) ? offsetX : 0);
-          var top  = y * stepY;
+          var cx = round + hexW/2 + x * stepX + ((y % 2) ? offsetX : 0);
+          var cy = round + R + y * stepY;
           var bg=hq?'#e6c200':c?(c.owner==='0'?'#e21b3c':c.owner==='1'?'#1368ce':'#444'):'#222';
-          b.style.cssText='position:absolute;left:'+left+'px;top:'+top+'px;width:'+hexW+'px;height:'+hexH+'px;padding:0;border:0;cursor:pointer;font:9px monospace;line-height:1;color:#fff;background:'+bg+';clip-path:polygon(50% 0%, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%);-webkit-clip-path:polygon(50% 0%, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%);'+(c||hq?'':'opacity:.5');
-          b.onclick=function(){if(sendXY(x,y))toast('送信 ('+x+','+y+')','ok');};
-          grid.appendChild(b);
+
+          var g=document.createElementNS(NS,'g');
+          g.style.cursor='pointer';
+          g.style.opacity=(c||hq)?'1':'0.5';
+
+          var poly=document.createElementNS(NS,'polygon');
+          poly.setAttribute('points', hexPoints(cx,cy,R-round));
+          poly.setAttribute('fill', bg);
+          poly.setAttribute('stroke', bg);
+          poly.setAttribute('stroke-width', round*2);
+          poly.setAttribute('stroke-linejoin', 'round');
+          g.appendChild(poly);
+
+          var tx=document.createElementNS(NS,'text');
+          tx.setAttribute('x', cx);
+          tx.setAttribute('y', cy + 3);
+          tx.setAttribute('text-anchor', 'middle');
+          tx.setAttribute('font-size', '9');
+          tx.setAttribute('font-family', 'monospace');
+          tx.setAttribute('fill', '#fff');
+          tx.style.pointerEvents='none';
+          tx.textContent=x+','+y;
+          g.appendChild(tx);
+
+          g.addEventListener('click', function(){
+            if(sendXY(x,y)) toast('送信 ('+x+','+y+')','ok');
+          });
+
+          // title
+          var title=document.createElementNS(NS,'title');
+          title.textContent=(hq?'城':c?(c.owner==='0'?'自':c.owner==='1'?'敵':'空'):'?')+' ('+x+','+y+')';
+          g.appendChild(title);
+
+          svg.appendChild(g);
         })(x,y);
       }
     }
+
+    grid.appendChild(svg);
+    grid.style.cssText='position:relative;width:'+totalW+'px;height:'+totalH+'px;margin:0 auto;overflow:hidden;';
   }
 
   function toggleAuto(v, sw){

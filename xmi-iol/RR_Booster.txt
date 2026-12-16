@@ -25,7 +25,8 @@
     islandBg:     'rgba(255,255,255,0.38)',
     islandBorder: 'rgba(30,41,59,0.14)',
     okText:       '#166534',
-    failText:     '#991b1b'
+    failText:     '#991b1b',
+    radius:       '4px'
   };
 
   function toast(m,c){
@@ -34,7 +35,7 @@
     var fg = COL.text;
     if(c==='ok') fg=COL.okText;
     else if(c==='fail') fg=COL.failText;
-    t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:'+COL.glassBg+';border:1px solid '+COL.glassBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+fg+';padding:8px 14px;border-radius:7px;z-index:2147483647;font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:12px;font-weight:bold;box-shadow:0 4px 16px rgba(0,0,0,.25);';
+    t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:'+COL.glassBg+';border:1px solid '+COL.glassBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+fg+';padding:8px 14px;border-radius:'+COL.radius+';z-index:2147483647;font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:12px;font-weight:bold;box-shadow:0 4px 16px rgba(0,0,0,.25);';
     document.body.appendChild(t);
     setTimeout(function(){t.remove();},2000);
   }
@@ -82,7 +83,7 @@
   panel.appendChild(root);
 
   var isInf=document.createElement('div');
-  isInf.style.cssText='border-radius:9px;background:'+COL.islandBg+';border:1px solid '+COL.islandBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);padding:8px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:8px;';
+  isInf.style.cssText='border-radius:'+COL.radius+';background:'+COL.islandBg+';border:1px solid '+COL.islandBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);padding:8px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:8px;';
   root.appendChild(isInf);
 
   var rInf=document.createElement('div');
@@ -95,7 +96,7 @@
 
   var btnInf=document.createElement('button');
   btnInf.textContent='実行';
-  btnInf.style.cssText='width:100%;min-height:32px;padding:8px 14px;border:1px solid '+COL.glassBorder+';border-radius:8px;background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.accent+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:13px;cursor:pointer;outline:none;transition:background .2s,transform .1s;';
+  btnInf.style.cssText='width:100%;min-height:32px;padding:8px 14px;border:1px solid '+COL.glassBorder+';border-radius:'+COL.radius+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.accent+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:13px;cursor:pointer;outline:none;transition:background .2s,transform .1s;';
   btnInf.addEventListener('mouseenter',function(){btnInf.style.background=COL.glassBgHover;});
   btnInf.addEventListener('mouseleave',function(){btnInf.style.background=COL.glassBg;});
   btnInf.addEventListener('mousedown',function(){btnInf.style.transform='scale(0.98)';});

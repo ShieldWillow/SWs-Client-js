@@ -8,10 +8,41 @@
   window.__khoS=S;
   S.on=true;S.ws=null;S.cid=null;S.gid=null;S.nid=0;
 
+  // Zen Kurenaido フォント（Auto ANS と共有）
+  if(!document.getElementById('kALootFont')){
+    var lk=document.createElement('link');
+    lk.id='kALootFont';lk.rel='stylesheet';
+    lk.href='https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap';
+    document.head.appendChild(lk);
+  }
+
+  // カラーパレット（白を避け、濃スレート系で統一）
+  var COL = {
+    text:         '#1e293b',
+    label:        '#475569',
+    accent:       '#0369a1',
+    danger:       '#7f1d1d',
+    dangerBg:     'rgba(231,76,60,0.18)',
+    dangerBgHover:'rgba(231,76,60,0.30)',
+    dangerBorder: 'rgba(231,76,60,0.40)',
+    glassBg:      'rgba(255,255,255,0.55)',
+    glassBorder:  'rgba(30,41,59,0.18)',
+    okText:       '#166534',
+    okBg:         'rgba(220,252,231,0.85)',
+    okBorder:     'rgba(22,101,52,0.40)',
+    failText:     '#991b1b',
+    failBg:       'rgba(254,226,226,0.85)',
+    failBorder:   'rgba(153,27,27,0.40)'
+  };
+
   function toast(m,c){
     var t=document.createElement('div');
     t.textContent=m;
-    t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:'+(c||'#333')+';color:#fff;padding:8px 14px;border-radius:8px;z-index:2147483647;font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:12px;';
+    var bg,fg,bd;
+    if(c==='ok'){bg=COL.okBg;fg=COL.okText;bd=COL.okBorder;}
+    else if(c==='fail'){bg=COL.failBg;fg=COL.failText;bd=COL.failBorder;}
+    else {bg='rgba(255,255,255,0.85)';fg=COL.text;bd=COL.glassBorder;}
+    t.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);background:'+bg+';border:2px solid '+bd+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+fg+';padding:8px 14px;border-radius:7px;z-index:2147483647;font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:12px;font-weight:bold;box-shadow:0 4px 16px rgba(0,0,0,.25);';
     document.body.appendChild(t);
     setTimeout(function(){t.remove();},2000);
   }
@@ -36,47 +67,62 @@
   }
   window.kahoot={state:S};
 
-  var OW=window.WebSocket;
-  if(OW){
-    var os=OW.prototype.send;
-    OW.prototype.send=function(d){
-      if(typeof d==='string'){ex(d,this);}
-      return os.apply(this,arguments);
-    };
-    var oa=OW.prototype.addEventListener;
-    OW.prototype.addEventListener=function(t,l,o){
-      if(t==='message'){
-        var self=this;
-        var w=function(e){
-          if(typeof e.data==='string'){ex(e.data,self);}
-          return l.call(self,e);
-        };
-        return oa.call(this,t,w,o);
+  // ===== メイン側の WebSocket フックにハンドラ登録 =====
+  // 自前で WebSocket.prototype を書き換えず、一元フックに乗る
+  var hub = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
+  var wsHandler = null;
+  if(hub && typeof hub.add==='function'){
+    wsHandler = function(type, ws, data){
+      // send / message の両方を解析（コントローラ送信で S.ws を取得するため）
+      if((type==='send'||type==='message') && typeof data==='string'){
+        ex(data, ws);
       }
-      return oa.call(this,t,l,o);
     };
+    hub.add(wsHandler);
+    window.__khoWsHandler = wsHandler;
+  } else {
+    console.warn('[RR Booster] __xmiIOL_WS not available');
   }
 
   var panel=window.xmiIOL.addTab('kho','RR Booster');
   panel.innerHTML='';
+  panel.style.cssText='font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text;
 
   var el=document.createElement('div');
   el.id='kho';
-  el.style.cssText='width:100%;box-sizing:border-box;color:#fff;font-family:inherit;font-size:12px;';
-  el.innerHTML='<b>RR Booster</b><hr><button id="kinf" style="width:100%;background:rgba(231,76,60,0.85);color:#fff;border:0;padding:6px;border-radius:8px;cursor:pointer;font-family:inherit;">Infinity Charge</button>';
+  el.style.cssText='width:100%;box-sizing:border-box;color:'+COL.text+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:12px;';
+
+  // タイトル
+  var title=document.createElement('div');
+  title.textContent='RR Booster';
+  title.style.cssText='font-size:13px;font-weight:bold;color:'+COL.accent+';margin-bottom:6px;letter-spacing:0.04em;';
+  el.appendChild(title);
+
+  // 区切り線
+  var hr=document.createElement('div');
+  hr.style.cssText='height:1px;background:'+COL.glassBorder+';margin-bottom:8px;';
+  el.appendChild(hr);
+
+  // インフィニティチャージボタン（グラスモーフィズム＋危険色）
+  var infBtn=document.createElement('button');
+  infBtn.id='kinf';
+  infBtn.textContent='Infinity Charge';
+  infBtn.style.cssText='width:100%;padding:6px 10px;border:2px solid '+COL.dangerBorder+';border-radius:7px;background:'+COL.dangerBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.danger+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,transform .1s;outline:none;';
+  infBtn.addEventListener('mouseenter',function(){infBtn.style.background=COL.dangerBgHover;});
+  infBtn.addEventListener('mouseleave',function(){infBtn.style.background=COL.dangerBg;});
+  infBtn.addEventListener('mousedown',function(){infBtn.style.transform='scale(0.97)';});
+  infBtn.addEventListener('mouseup',function(){infBtn.style.transform='scale(1)';});
+  el.appendChild(infBtn);
+
   panel.appendChild(el);
 
-  var $=function(id){return document.getElementById(id);};
-  var infBtn=$('kinf');
-  if(infBtn){
-    infBtn.onclick=function(){
-      if(!S.ws){toast('No WS','#e74c3c');return;}
-      S.nid++;
-      var msg=[{id:String(S.nid),channel:'/service/controller',data:{gameid:S.gid,type:'message',host:'kahoot.it',id:125,content:'null'},clientId:S.cid,ext:{}}];
-      try{S.ws.send(JSON.stringify(msg));toast('Charge!','#2ecc71');}
-      catch(e){toast('Fail','#e74c3c');}
-    };
-  }
+  infBtn.onclick=function(){
+    if(!S.ws){toast('No WS','fail');return;}
+    S.nid++;
+    var msg=[{id:String(S.nid),channel:'/service/controller',data:{gameid:S.gid,type:'message',host:'kahoot.it',id:125,content:'null'},clientId:S.cid,ext:{}}];
+    try{S.ws.send(JSON.stringify(msg));toast('Charge!','ok');}
+    catch(e){toast('Fail','fail');}
+  };
 
   window.__khoUI=el;
   if(typeof window.xmiIOL.onCleanup==='function'){
@@ -85,6 +131,12 @@
         if(window.__khoUI&&window.__khoUI.parentNode)window.__khoUI.parentNode.removeChild(window.__khoUI);
         window.__khoUI=null;
       }catch(_){}
+      // WebSocket ハンドラ解除
+      var hub2 = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
+      if(hub2 && typeof hub2.remove==='function' && window.__khoWsHandler){
+        try{ hub2.remove(window.__khoWsHandler); }catch(_){}
+        window.__khoWsHandler=null;
+      }
       S.on=false;
     });
   }

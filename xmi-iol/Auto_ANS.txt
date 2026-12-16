@@ -299,7 +299,7 @@
   isAuto.appendChild(rAuto);
   root.appendChild(isAuto);
 
-  // アイランド: 遅延（数値入力＋スライダー）
+  // アイランド: 遅延（数値入力のみ）
   var isDelay=island();
   var rDelay=rowLabel('遅延（秒）');
   isDelay.appendChild(rDelay);
@@ -307,17 +307,11 @@
   var delayInputs=document.createElement('div');
   delayInputs.style.cssText='display:flex;align-items:center;gap:6px;';
   var lblLo=document.createElement('span');lblLo.textContent='下限';lblLo.style.cssText='font-size:11px;color:'+COL.label+';';
-  var numLo=glassNum(aiState.delayMin,0,10,0.1,function(v){aiState.delayMin=v;delayRange.update(v);delayHint.textContent='下限 '+aiState.delayMin+' 〜 上限 '+aiState.delayMax+' 秒';});
+  var numLo=glassNum(aiState.delayMin,0,10,0.1,function(v){aiState.delayMin=v;delayHint.textContent='下限 '+aiState.delayMin+' 〜 上限 '+aiState.delayMax+' 秒';});
   var lblHi=document.createElement('span');lblHi.textContent='上限';lblHi.style.cssText='font-size:11px;color:'+COL.label+';margin-left:4px;';
   var numHi=glassNum(aiState.delayMax,0,10,0.1,function(v){aiState.delayMax=v;delayHint.textContent='下限 '+aiState.delayMin+' 〜 上限 '+aiState.delayMax+' 秒';});
   delayInputs.appendChild(lblLo);delayInputs.appendChild(numLo);delayInputs.appendChild(lblHi);delayInputs.appendChild(numHi);
   isDelay.appendChild(delayInputs);
-
-  var delaySliderRow=document.createElement('div');
-  delaySliderRow.style.cssText='display:flex;align-items:center;gap:8px;';
-  var delayRange=glassSlider(0,10,0.1,aiState.delayMin,function(v){aiState.delayMin=v;numLo.value=String(v);delayHint.textContent='下限 '+aiState.delayMin+' 〜 上限 '+aiState.delayMax+' 秒';},function(v){aiState.delayMin=v;numLo.value=String(v);delayHint.textContent='下限 '+aiState.delayMin+' 〜 上限 '+aiState.delayMax+' 秒';});
-  delaySliderRow.appendChild(delayRange.el);
-  isDelay.appendChild(delaySliderRow);
 
   var delayHint=document.createElement('div');
   delayHint.textContent='下限 '+aiState.delayMin+' 〜 上限 '+aiState.delayMax+' 秒';

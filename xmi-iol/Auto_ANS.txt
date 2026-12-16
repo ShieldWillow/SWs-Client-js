@@ -6,10 +6,11 @@
   const $=s=>document.querySelector(s);
   const $$=s=>Array.prototype.slice.call(document.querySelectorAll(s));
 
+  // フォントを Zen Kurenaido に変更
   if(!document.getElementById('kALootFont')){
     const lk=document.createElement('link');
     lk.id='kALootFont';lk.rel='stylesheet';
-    lk.href='https://fonts.googleapis.com/css2?family=Kosugi+Maru&display=swap';
+    lk.href='https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap';
     document.head.appendChild(lk);
   }
 
@@ -187,7 +188,8 @@
   const ansStatus=document.createElement('div');
   ansStatus.style.cssText='font-size:11px;color:#8ecbff;margin-bottom:4px;letter-spacing:0.03em';
   const ansBox=document.createElement('div');
-  ansBox.style.cssText='margin-top:6px;padding:6px 8px;border-radius:8px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:#ffd77a;max-height:100px;overflow-y:auto';
+  // グラスモーフィズム風パネル
+  ansBox.style.cssText='margin-top:6px;padding:6px 8px;border-radius:7px;background:rgba(255,255,255,0.12);border:2px solid rgba(255,255,255,0.16);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:#ffd77a;max-height:100px;overflow-y:auto';
   function renderAns(status,body){ansStatus.textContent='● '+status;ansBox.textContent=body||'';}
 
   function mkRow(label,node){
@@ -199,7 +201,7 @@
   }
   function mkToggle(key){
     var s=document.createElement('select');
-    s.style.cssText='flex:1;padding:5px 8px;border-radius:8px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.07);color:#f2f4f8;font-size:12px;outline:none;cursor:pointer';
+    s.style.cssText='flex:1;padding:5px 8px;border-radius:7px;border:2px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.12);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:#f2f4f8;font-size:12px;outline:none;cursor:pointer;font-family:"Zen Kurenaido",system-ui,sans-serif';
     ['true','false'].forEach(function(v){var o=document.createElement('option');o.value=v;o.textContent=v;o.style.color='#000';s.appendChild(o)});
     s.value=String(aiState[key]);
     s.addEventListener('change',function(){aiState[key]=s.value==='true'});
@@ -207,7 +209,7 @@
   }
   function mkNum(key){
     var s=document.createElement('input');s.type='number';s.step='0.1';s.min='0';s.value=String(aiState[key]);
-    s.style.cssText='flex:1;min-width:0;width:100%;box-sizing:border-box;padding:4px 6px;border-radius:6px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.07);color:#f2f4f8;font-size:12px;outline:none';
+    s.style.cssText='flex:1;min-width:0;width:100%;box-sizing:border-box;padding:4px 6px;border-radius:7px;border:2px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.12);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:#f2f4f8;font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif';
     s.addEventListener('change',function(){aiState[key]=Number(s.value)||0});
     return s;
   }
@@ -222,14 +224,19 @@
     c.style.cssText='display:flex;flex:1;align-items:center;gap:8px';
     c.appendChild(s);c.appendChild(v);return c;
   }
-  function mkBtn(txt,bg,fg){
+  // グラスモーフィズムボタン
+  function mkBtn(txt){
     var b=document.createElement('button');b.textContent=txt;
-    b.style.cssText='flex:0 0 auto;padding:4px 8px;border:none;border-radius:8px;background:'+bg+';color:'+fg+';font-family:inherit;font-size:12px;cursor:pointer;transition:background .2s';
+    b.style.cssText='flex:0 0 auto;padding:4px 10px;border:2px solid rgba(255,255,255,0.16);border-radius:7px;background:rgba(255,255,255,0.12);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:#ffffff;font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,border-color .2s,transform .1s;outline:none';
+    b.addEventListener('mouseenter',function(){b.style.background='rgba(255,255,255,0.22)'});
+    b.addEventListener('mouseleave',function(){b.style.background='rgba(255,255,255,0.12)'});
+    b.addEventListener('mousedown',function(){b.style.transform='scale(0.97)'});
+    b.addEventListener('mouseup',function(){b.style.transform='scale(1)'});
     return b;
   }
 
   const aiPanel=document.createElement('div');
-  aiPanel.style.cssText='font-size:12px';
+  aiPanel.style.cssText='font-size:12px;font-family:"Zen Kurenaido",system-ui,sans-serif';
   aiPanel.appendChild(mkRow('自動回答モード',mkToggle('auto')));
   aiPanel.appendChild(mkRow('遅延 下限〜上限(秒)',(function(){
     var c=document.createElement('div');
@@ -246,7 +253,7 @@
   renderAns('待機中','AI回答: (待機中)');
 
   const avatarPanel=document.createElement('div');
-  avatarPanel.style.cssText='margin-top:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.12);font-size:11px';
+  avatarPanel.style.cssText='margin-top:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.12);font-size:11px;font-family:"Zen Kurenaido",system-ui,sans-serif';
   panel.appendChild(avatarPanel);
   const avatarLabel=document.createElement('div');
   avatarLabel.textContent='アバター画像変更';
@@ -257,15 +264,14 @@
   avatarPanel.appendChild(avatarRow);
   const avatarInput=document.createElement('input');
   avatarInput.type='text';avatarInput.placeholder='画像URL';
-  avatarInput.style.cssText='flex:1;min-width:80px;box-sizing:border-box;padding:4px 6px;border-radius:8px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.07);color:#f2f4f8;font-size:12px;outline:none';
+  avatarInput.style.cssText='flex:1;min-width:80px;box-sizing:border-box;padding:4px 6px;border-radius:7px;border:2px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.12);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:#f2f4f8;font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif';
   avatarRow.appendChild(avatarInput);
   const avatarFile=document.createElement('input');
   avatarFile.type='file';avatarFile.accept='image/*';avatarFile.style.cssText='display:none';
   avatarRow.appendChild(avatarFile);
-  const avatarFileBtn=mkBtn('選択','rgba(80,170,255,0.25)','#cfe8ff');
-  const avatarApply=mkBtn('適用','rgba(80,200,120,0.3)','#c8f0d2');
-  const avatarDefaultBtn=mkBtn('デフォルト','rgba(255,255,255,0.1)','#d0d4dc');
-  avatarDefaultBtn.style.border='1px solid rgba(255,255,255,0.12)';
+  const avatarFileBtn=mkBtn('選択');
+  const avatarApply=mkBtn('適用');
+  const avatarDefaultBtn=mkBtn('デフォルト');
   avatarRow.appendChild(avatarFileBtn);avatarRow.appendChild(avatarApply);avatarRow.appendChild(avatarDefaultBtn);
 
   function getAvatarContainers(){return Array.prototype.slice.call(document.querySelectorAll('[class*="avatar__AvatarContainer"]'))}
@@ -306,7 +312,7 @@
   startObserver();
 
   const infoPanel=document.createElement('div');
-  infoPanel.style.cssText='margin-top:6px;padding:6px 8px;border-top:1px solid rgba(255,255,255,0.12);font-size:10px;line-height:1.4;color:#a8d8ff;white-space:pre-wrap;word-break:break-all;max-height:80px;overflow-y:auto;background:rgba(0,0,0,0.28);border-radius:8px';
+  infoPanel.style.cssText='margin-top:6px;padding:6px 8px;border-radius:7px;border:2px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.12);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:10px;line-height:1.4;color:#a8d8ff;white-space:pre-wrap;word-break:break-all;max-height:80px;overflow-y:auto;font-family:"Zen Kurenaido",system-ui,sans-serif';
   infoPanel.textContent='入力パラメータ: (待機中)';
   panel.appendChild(infoPanel);
 
@@ -357,7 +363,7 @@
   function aiToast(msg,ok){
     var d=document.createElement('div');
     d.textContent=msg;
-    Object.assign(d.style,{position:'fixed',right:'16px',bottom:'16px',zIndex:'2147483647',background:ok?'#1b5e20':'#b71c1c',color:'#fff',padding:'10px 16px',borderRadius:'10px',fontFamily:'"Kosugi Maru",system-ui,sans-serif',fontSize:'13px',boxShadow:'0 4px 16px rgba(0,0,0,.35)',opacity:'0',transition:'opacity .3s',pointerEvents:'none',maxWidth:'360px',lineHeight:'1.5'});
+    Object.assign(d.style,{position:'fixed',right:'16px',bottom:'16px',zIndex:'2147483647',background:'rgba(255,255,255,0.12)',border:'2px solid rgba(255,255,255,0.16)',backdropFilter:'blur(2px) saturate(100%)',webkitBackdropFilter:'blur(2px) saturate(100%)',color:'#fff',padding:'10px 16px',borderRadius:'7px',fontFamily:'"Zen Kurenaido",system-ui,sans-serif',fontSize:'13px',boxShadow:'0 4px 16px rgba(0,0,0,.35)',opacity:'0',transition:'opacity .3s',pointerEvents:'none',maxWidth:'360px',lineHeight:'1.5'});
     document.body.appendChild(d);
     requestAnimationFrame(function(){d.style.opacity='1'});
     setTimeout(function(){d.style.opacity='0';setTimeout(function(){d.remove()},400)},3000);
@@ -642,40 +648,52 @@
     });
   }
 
+  // ===== メイン側の WebSocket フックにハンドラ登録 =====
+  // メイン側が window.__xmiIOL_WS.add(fn) / xmiIOL.ws.add(fn) を提供
+  // emit('message'|'open'|'close'|'error'|'send', ws, data) で通知される
   var wsState={connected:false,lastQ1:null,ansCache:{},ansPending:{}};
-  try{
-    var OW=window.WebSocket;
-    var NW=function(url){
-      var a=Array.prototype.slice.call(arguments,1);
-      var ws=new(Function.prototype.bind.apply(OW,[null].concat([url].concat(a))))();
-      wsState.connected=true;
-      ws.addEventListener('message',function(e){
-        try{
-          var arr=JSON.parse(e.data);if(!Array.isArray(arr))arr=[arr];
-          arr.forEach(function(m){
-            if(!m||m.channel!=='/service/player'||!m.data||!m.data.content)return;
-            var c=JSON.parse(m.data.content);
-            if(m.data.id===1&&c.title){
-              wsState.lastQ1={index:c.gameBlockIndex,qtype:c.type,title:c.title,choices:(c.choices||[]).map(function(x){return x.answer||x.text||''}).filter(function(x){return x!==''})};
-              var key='ws||'+c.gameBlockIndex;
-              if(!wsState.ansCache[key]&&!wsState.ansPending[key]){
-                wsState.ansPending[key]=1;
-                var t=wsState.lastQ1;
-                askAI(t.title,t.choices,function(res){
-                  delete wsState.ansPending[key];
-                  if(res){res.__title=t.title;res.__qtype=t.qtype;wsState.ansCache[key]=res}
-                });
-              }
+  (function registerWsHandler(){
+    var hub = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
+    if(!hub || typeof hub.add !== 'function'){
+      console.warn('[Auto ANS] __xmiIOL_WS not available');
+      return;
+    }
+
+    var handler = function(type, ws, data){
+      if(type === 'open'){ wsState.connected = true; return; }
+      if(type === 'close'){ wsState.connected = false; return; }
+      if(type !== 'message') return;
+
+      try{
+        var arr = JSON.parse(data); if(!Array.isArray(arr)) arr=[arr];
+        arr.forEach(function(m){
+          if(!m||m.channel!=='/service/player'||!m.data||!m.data.content)return;
+          var c=JSON.parse(m.data.content);
+          if(m.data.id===1&&c.title){
+            wsState.connected=true;
+            wsState.lastQ1={
+              index:c.gameBlockIndex,
+              qtype:c.type,
+              title:c.title,
+              choices:(c.choices||[]).map(function(x){return x.answer||x.text||''}).filter(function(x){return x!==''})
+            };
+            var key='ws||'+c.gameBlockIndex;
+            if(!wsState.ansCache[key]&&!wsState.ansPending[key]){
+              wsState.ansPending[key]=1;
+              var t=wsState.lastQ1;
+              askAI(t.title,t.choices,function(res){
+                delete wsState.ansPending[key];
+                if(res){res.__title=t.title;res.__qtype=t.qtype;wsState.ansCache[key]=res}
+              });
             }
-          });
-        }catch(_){}
-      });
-      return ws;
+          }
+        });
+      }catch(_){}
     };
-    NW.prototype=OW.prototype;
-    ['CONNECTING','OPEN','CLOSING','CLOSED'].forEach(function(k){try{NW[k]=OW[k]}catch(e){}});
-    window.WebSocket=NW;
-  }catch(_){}
+
+    hub.add(handler);
+    window.__kALootWsHandler = handler; // クリーンアップ用に保持
+  })();
 
   window.__kALootAITimer=setInterval(function(){if(isTyping())return;checkQuestion()},800);
   window.__kALootInfoTimer=setInterval(refreshInfoPanel,400);
@@ -686,5 +704,12 @@
     if(window.__kALootAITimer)clearInterval(window.__kALootAITimer);
     if(window.__kALootInfoTimer)clearInterval(window.__kALootInfoTimer);
     if(window.__kALootAvatarObserver)window.__kALootAvatarObserver.disconnect();
+
+    // WebSocket ハンドラ解除
+    var hub = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
+    if(hub && typeof hub.remove === 'function' && window.__kALootWsHandler){
+      try{ hub.remove(window.__kALootWsHandler); }catch(_){}
+      window.__kALootWsHandler = null;
+    }
   });
 })();

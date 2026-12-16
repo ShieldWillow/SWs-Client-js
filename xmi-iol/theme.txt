@@ -17,6 +17,8 @@
   ];
 
   var profiles = [];
+  var currentTheme = null;
+  var themeObserver = null;
 
   function ensureFontLink() {
     var link = document.getElementById('xmiIOLFont');
@@ -52,16 +54,6 @@
     } catch (e) { return null; }
   }
 
-  function getWallpaperVideo() {
-    if (window.xmiIOL && typeof window.xmiIOL.getBg === 'function') {
-      return window.xmiIOL.getBg();
-    }
-    return document.querySelector('video[data-my-bg="1"]');
-  }
-  function getAvatarImg() {
-    return document.querySelector('img[data-my-avatar="1"]');
-  }
-
   function isVideoUrl(url) {
     if (typeof url !== 'string') return false;
     if (/\.(mp4|webm|ogg)(\?|#|$)/i.test(url)) return true;
@@ -70,37 +62,68 @@
     return false;
   }
 
+  function applyIconToAll(url) {
+    if (!url) return;
+    document.querySelectorAll('img[data-my-avatar="1"]').forEach(function (av) {
+      if (av.getAttribute('src') !== url) av.src = url;
+    });
+    window.__xmiIOLAvatarUrl = url;
+  }
+
+  function applyWallpaperToAll(url) {
+    if (!url) return;
+    var videos = document.querySelectorAll('video[data-my-bg="1"]');
+    if (isVideoUrl(url)) {
+      videos.forEach(function (v) {
+        if (v.getAttribute('src') !== url) {
+          v.style.display = '';
+          v.src = url;
+          v.play().catch(function () {});
+        }
+      });
+      document.body.style.backgroundImage = '';
+      window.__xmiIOLWallpaperUrl = url;
+    } else {
+      videos.forEach(function (v) { v.style.display = 'none'; });
+      document.body.style.backgroundImage = 'url("' + url + '")';
+      document.body.style.backgroundSize = 'cover';
+      document.body.style.backgroundPosition = 'center';
+      document.body.style.backgroundRepeat = 'no-repeat';
+      window.__xmiIOLWallpaperUrl = url;
+    }
+  }
+
+  function ensureObserver() {
+    if (themeObserver) return;
+    themeObserver = new MutationObserver(function (muts) {
+      if (!currentTheme) return;
+      var added = false;
+      for (var i = 0; i < muts.length; i++) {
+        if (muts[i].addedNodes && muts[i].addedNodes.length > 0) { added = true; break; }
+      }
+      if (!added) return;
+      if (currentTheme.icon_url) applyIconToAll(currentTheme.icon_url);
+      var wp = currentTheme.xmiIOL_wallpaper_url || currentTheme.wallpaper_url;
+      if (wp) applyWallpaperToAll(wp);
+    });
+    themeObserver.observe(document.body, { childList: true, subtree: true });
+  }
+
   function applyTheme(theme) {
     if (!theme || typeof theme !== 'object') return;
+    currentTheme = theme;
+
     if (theme.web_font) {
       var fontLink = ensureFontLink();
       fontLink.href = theme.web_font;
       var fam = extractFontFamily(theme.web_font);
       if (fam) applyTopFont('"' + fam + '", system-ui, sans-serif');
     }
-    if (theme.icon_url) {
-      var av = getAvatarImg();
-      if (av) av.src = theme.icon_url;
-      window.__xmiIOLAvatarUrl = theme.icon_url;
-    }
+    if (theme.icon_url) applyIconToAll(theme.icon_url);
     var wp = theme.xmiIOL_wallpaper_url || theme.wallpaper_url;
-    if (wp) {
-      var video = getWallpaperVideo();
-      if (video && isVideoUrl(wp)) {
-        video.style.display = '';
-        video.src = wp;
-        video.play().catch(function () {});
-      } else {
-        if (video) video.style.display = 'none';
-        var urlValue = (typeof wp === 'string' && wp.indexOf('url(') === 0)
-          ? wp
-          : 'url("' + wp + '")';
-        document.body.style.backgroundImage = urlValue;
-        document.body.style.backgroundSize = 'cover';
-        document.body.style.backgroundPosition = 'center';
-        document.body.style.backgroundRepeat = 'no-repeat';
-      }
-    }
+    if (wp) applyWallpaperToAll(wp);
+
+    ensureObserver();
   }
 
   function parseThemeYaml(text) {
@@ -278,6 +301,7 @@
     window.xmiIOL.onCleanup(function () {
       var st = document.getElementById('xmiIOLFontOverride');
       if (st) st.textContent = '';
+      if (themeObserver) { themeObserver.disconnect(); themeObserver = null; }
       window.__xmiIOLTheme = null;
     });
   }
@@ -289,6 +313,8 @@
     extractFontFamily: extractFontFamily,
     applyTopFont: applyTopFont,
     isVideoUrl: isVideoUrl,
+    applyIconToAll: applyIconToAll,
+    applyWallpaperToAll: applyWallpaperToAll,
     getProfiles: function () { return profiles; },
     loadProfiles: loadProfiles,
     panel: panel,
@@ -296,6 +322,7 @@
       if (panel) panel.innerHTML = '';
       var st = document.getElementById('xmiIOLFontOverride');
       if (st) st.textContent = '';
+      if (themeObserver) { themeObserver.disconnect(); themeObserver = null; }
       window.__xmiIOLTheme = null;
     }
   };

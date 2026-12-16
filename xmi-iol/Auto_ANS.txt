@@ -17,20 +17,19 @@
   if(window.__kALootInfoTimer)clearInterval(window.__kALootInfoTimer);
   if(window.__kALootAvatarObserver)window.__kALootAvatarObserver.disconnect();
 
-  // カラーパレット（白を避け、濃いスレート/ブルー系で統一）
   var COL = {
-    text:        '#1e293b',  // 基本テキスト（濃スレート）
-    subText:     '#334155',  // 補助テキスト
-    label:       '#475569',  // ラベル
-    accent:      '#0369a1',  // アクセント（濃い水色）
-    accentSoft:  '#0c4a6e',  // 濃い青
-    answer:      '#92400e',  // 回答表示（濃い琥珀）
-    ok:          '#166534',  // 成功
-    danger:      '#991b1b',  // 失敗
-    info:        '#1e3a8a',  // 情報パネル
+    text:        '#1e293b',
+    subText:     '#334155',
+    label:       '#475569',
+    accent:      '#0369a1',
+    accentSoft:  '#0c4a6e',
+    answer:      '#92400e',
+    ok:          '#166534',
+    danger:      '#991b1b',
+    info:        '#1e3a8a',
     glassBg:     'rgba(255,255,255,0.55)',
     glassBgHover:'rgba(255,255,255,0.75)',
-    glassBorder: 'rgba(30,41,59,0.18)'
+    glassBorder: 'rgba(30,41,59,0.16)'
   };
 
   function detect(){
@@ -204,7 +203,7 @@
   const ansStatus=document.createElement('div');
   ansStatus.style.cssText='font-size:11px;color:'+COL.accent+';margin-bottom:4px;letter-spacing:0.03em;font-weight:bold';
   const ansBox=document.createElement('div');
-  ansBox.style.cssText='margin-top:6px;padding:6px 8px;border-radius:7px;background:'+COL.glassBg+';border:2px solid '+COL.glassBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:'+COL.answer+';max-height:100px;overflow-y:auto';
+  ansBox.style.cssText='margin-top:6px;padding:6px 8px;border-radius:7px;background:'+COL.glassBg+';border:1px solid '+COL.glassBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:'+COL.answer+';max-height:100px;overflow-y:auto';
   function renderAns(status,body){ansStatus.textContent='● '+status;ansBox.textContent=body||'';}
 
   function mkRow(label,node){
@@ -216,7 +215,7 @@
   }
   function mkToggle(key){
     var s=document.createElement('select');
-    s.style.cssText='flex:1;padding:5px 8px;border-radius:7px;border:2px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;cursor:pointer;font-family:"Zen Kurenaido",system-ui,sans-serif';
+    s.style.cssText='flex:1;padding:5px 8px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;cursor:pointer;font-family:"Zen Kurenaido",system-ui,sans-serif';
     ['true','false'].forEach(function(v){var o=document.createElement('option');o.value=v;o.textContent=v;o.style.color='#000';s.appendChild(o)});
     s.value=String(aiState[key]);
     s.addEventListener('change',function(){aiState[key]=s.value==='true'});
@@ -224,7 +223,7 @@
   }
   function mkNum(key){
     var s=document.createElement('input');s.type='number';s.step='0.1';s.min='0';s.value=String(aiState[key]);
-    s.style.cssText='flex:1;min-width:0;width:100%;box-sizing:border-box;padding:4px 6px;border-radius:7px;border:2px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif';
+    s.style.cssText='flex:1;min-width:0;width:100%;box-sizing:border-box;padding:4px 6px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif';
     s.addEventListener('change',function(){aiState[key]=Number(s.value)||0});
     return s;
   }
@@ -241,7 +240,7 @@
   }
   function mkBtn(txt){
     var b=document.createElement('button');b.textContent=txt;
-    b.style.cssText='flex:0 0 auto;padding:4px 10px;border:2px solid '+COL.glassBorder+';border-radius:7px;background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,border-color .2s,transform .1s;outline:none';
+    b.style.cssText='flex:0 0 auto;padding:4px 10px;border:1px solid '+COL.glassBorder+';border-radius:7px;background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,border-color .2s,transform .1s;outline:none';
     b.addEventListener('mouseenter',function(){b.style.background=COL.glassBgHover});
     b.addEventListener('mouseleave',function(){b.style.background=COL.glassBg});
     b.addEventListener('mousedown',function(){b.style.transform='scale(0.97)'});
@@ -278,7 +277,7 @@
   avatarPanel.appendChild(avatarRow);
   const avatarInput=document.createElement('input');
   avatarInput.type='text';avatarInput.placeholder='画像URL';
-  avatarInput.style.cssText='flex:1;min-width:80px;box-sizing:border-box;padding:4px 6px;border-radius:7px;border:2px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif';
+  avatarInput.style.cssText='flex:1;min-width:80px;box-sizing:border-box;padding:4px 6px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif';
   avatarRow.appendChild(avatarInput);
   const avatarFile=document.createElement('input');
   avatarFile.type='file';avatarFile.accept='image/*';avatarFile.style.cssText='display:none';
@@ -326,7 +325,7 @@
   startObserver();
 
   const infoPanel=document.createElement('div');
-  infoPanel.style.cssText='margin-top:6px;padding:6px 8px;border-radius:7px;border:2px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:10px;line-height:1.4;color:'+COL.info+';white-space:pre-wrap;word-break:break-all;max-height:80px;overflow-y:auto;font-family:"Zen Kurenaido",system-ui,sans-serif';
+  infoPanel.style.cssText='margin-top:6px;padding:6px 8px;border-radius:7px;border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:10px;line-height:1.4;color:'+COL.info+';white-space:pre-wrap;word-break:break-all;max-height:80px;overflow-y:auto;font-family:"Zen Kurenaido",system-ui,sans-serif';
   infoPanel.textContent='入力パラメータ: (待機中)';
   panel.appendChild(infoPanel);
 
@@ -379,8 +378,8 @@
     d.textContent=msg;
     Object.assign(d.style,{
       position:'fixed',right:'16px',bottom:'16px',zIndex:'2147483647',
-      background: ok ? 'rgba(220,252,231,0.85)' : 'rgba(254,226,226,0.85)',
-      border:'2px solid '+(ok ? COL.ok : COL.danger),
+      background: ok ? COL.glassBg : COL.glassBg,
+      border:'1px solid '+(ok ? COL.ok : COL.danger),
       backdropFilter:'blur(2px) saturate(100%)',
       webkitBackdropFilter:'blur(2px) saturate(100%)',
       color: ok ? COL.ok : COL.danger,

@@ -1,42 +1,58 @@
 (function () {
   'use strict';
 
-  // ===== 多重起動防止（xmiIOL プレフィックス） =====
   if (window.__xmiIOLTheme) return;
+  if (!window.xmiIOL || typeof window.xmiIOL.addTab !== 'function') {
+    console.warn('[xmiIOL theme] main GUI (window.xmiIOL) not found');
+    return;
+  }
 
-  var ACTIVE_KEY = '__xmiIOLThemeActiveProfile'; // アクティブな yaml の url
+  var ACTIVE_KEY = '__xmiIOLThemeActiveProfile';
+  var DEFAULT_FONT_URL = 'https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap';
+  var PROFILES = [
+    {
+      title: 'Arknights 01',
+      url: 'https://shieldwillow.github.io/SWs-Client-js/xmi-iol/theme/Arknights_01.yaml'
+    }
+  ];
 
-  // ===== フォント読み込み（id で重複防止） =====
+  var profiles = [];
+  var currentThemes = null;
+
   function ensureFontLink() {
     var link = document.getElementById('xmiIOLFont');
     if (!link) {
       link = document.createElement('link');
       link.id = 'xmiIOLFont';
       link.rel = 'stylesheet';
-      link.href = 'https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap';
+      link.href = DEFAULT_FONT_URL;
       document.head.appendChild(link);
     }
     return link;
   }
   ensureFontLink();
 
-  // ===== ページ最上位フォント上書き =====
-  // <html> に font-family を !important で適用し、
-  // 既存の *{font-family:...!important} より優先させる
   function applyTopFont(fontFamily) {
     if (!fontFamily) return;
     var st = document.getElementById('xmiIOLFontOverride');
     if (!st) {
       st = document.createElement('style');
       st.id = 'xmiIOLFontOverride';
-      // head の末尾に追加（既存スタイルより後 = 優先）
       document.head.appendChild(st);
     }
-    st.textContent =
-      'html, html * { font-family: ' + fontFamily + ' !important; }';
+    st.textContent = 'html, html * { font-family: ' + fontFamily + ' !important; }';
   }
 
-  // ===== 既存の壁紙 video / アバター img を参照 =====
+  function extractFontFamily(url) {
+    try {
+      var m = String(url).match(/[?&]family=([^&]+)/);
+      if (!m) return null;
+      var fam = decodeURIComponent(m[1].replace(/\+/g, ' '));
+      fam = fam.split('&')[0].split(':')[0];
+      return fam.trim();
+    } catch (e) { return null; }
+  }
+
   function getWallpaperVideo() {
     return document.querySelector('video[data-my-bg="1"]');
   }
@@ -44,32 +60,31 @@
     return document.querySelector('img[data-my-avatar="1"]');
   }
 
-  // ===== テーマ適用 =====
+  function isVideoUrl(url) {
+    if (typeof url !== 'string') return false;
+    if (/\.(mp4|webm|ogg)(\?|#|$)/i.test(url)) return true;
+    if (/dl\.dropboxusercontent\.com\/cd\//i.test(url)) return true;
+    if (/\/file#\s*$/.test(url)) return true;
+    return false;
+  }
+
   function applyTheme(theme) {
     if (!theme || typeof theme !== 'object') return;
-
-    // --- フォント（ページ最上位で上書き） ---
     if (theme.web_font) {
       var fontLink = ensureFontLink();
       fontLink.href = theme.web_font;
-      // Google Fonts の family 名を URL から抽出して最上位に適用
       var fam = extractFontFamily(theme.web_font);
       if (fam) applyTopFont('"' + fam + '", system-ui, sans-serif');
     }
-
-    // --- アイコン（アバター） ---
     if (theme.icon_url) {
       var av = getAvatarImg();
       if (av) av.src = theme.icon_url;
       window.__xmiIOLAvatarUrl = theme.icon_url;
     }
-
-    // --- 壁紙 ---
     var wp = theme.xmiIOL_wallpaper_url || theme.wallpaper_url;
     if (wp) {
       var video = getWallpaperVideo();
-      var isVideo = typeof wp === 'string' && /\.(mp4|webm|ogg)(\?|$)/i.test(wp);
-      if (video && isVideo) {
+      if (video && isVideoUrl(wp)) {
         video.style.display = '';
         video.src = wp;
         video.play().catch(function () {});
@@ -86,25 +101,6 @@
     }
   }
 
-  // Google Fonts URL から family 名を抽出
-  // 例: https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap
-  //  -> "Zen Kurenaido"
-  function extractFontFamily(url) {
-    try {
-      var m = String(url).match(/[?&]family=([^&]+)/);
-      if (!m) return null;
-      var fam = decodeURIComponent(m[1].replace(/\+/g, ' '));
-      // 複数 family の場合は最初の1つ
-      fam = fam.split('&')[0].split(':')[0];
-      return fam.trim();
-    } catch (e) { return null; }
-  }
-
-  // ===== yaml パース（フラット形式） =====
-  // icon_url: ...
-  // wallpaper_url: ...
-  // xmiIOL_wallpaper_url: ...
-  // web_font: ...
   function parseThemeYaml(text) {
     var theme = {};
     var lines = String(text).split(/\r?\n/);
@@ -121,7 +117,6 @@
     return theme;
   }
 
-  // ===== yaml 取得（raw リンク） =====
   function fetchThemeYaml(url) {
     return fetch(url).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -129,13 +124,8 @@
     });
   }
 
-  // ===== UI 構築（アイランド式） =====
-  var root = document.createElement('div');
-  root.style.cssText = [
-    'width:100%','box-sizing:border-box','display:flex','flex-direction:column',
-    'gap:8px','padding:8px','font-size:12px','color:#1e293b',
-    'font-family:"Zen Kurenaido",system-ui,sans-serif'
-  ].join(';');
+  var panel = window.xmiIOL.addTab('theme', 'Theme');
+  panel.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
 
   function makeIsland() {
     var d = document.createElement('div');
@@ -149,20 +139,17 @@
     ].join(';');
     return d;
   }
-
   function makeRow() {
     var d = document.createElement('div');
     d.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;';
     return d;
   }
-
   function makeLabel(text) {
     var s = document.createElement('span');
     s.textContent = text;
     s.style.cssText = 'font-size:12px;color:#475569;letter-spacing:0.02em;';
     return s;
   }
-
   function makeSelect() {
     var s = document.createElement('select');
     s.style.cssText = [
@@ -177,46 +164,6 @@
     return s;
   }
 
-  function makeBtn(text) {
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = text;
-    b.style.cssText = [
-      'flex:0 0 auto','min-height:28px','padding:5px 12px',
-      'border:1px solid rgba(30,41,59,0.16)','border-radius:4px',
-      'background:rgba(255,255,255,0.55)',
-      'backdrop-filter:blur(2px) saturate(100%)',
-      '-webkit-backdrop-filter:blur(2px) saturate(100%)',
-      'color:#1e293b','font-family:"Zen Kurenaido",system-ui,sans-serif',
-      'font-weight:bold','font-size:12px','cursor:pointer','outline:none'
-    ].join(';');
-    b.addEventListener('mouseenter', function () { b.style.background = 'rgba(255,255,255,0.75)'; });
-    b.addEventListener('mouseleave', function () { b.style.background = 'rgba(255,255,255,0.55)'; });
-    b.addEventListener('mousedown', function () { b.style.transform = 'scale(0.97)'; });
-    b.addEventListener('mouseup', function () { b.style.transform = ''; });
-    return b;
-  }
-
-  function makeInput(placeholder) {
-    var i = document.createElement('input');
-    i.type = 'text';
-    i.placeholder = placeholder || '';
-    i.style.cssText = [
-      'flex:1','min-width:80px','box-sizing:border-box','padding:4px 6px',
-      'border-radius:4px','border:1px solid rgba(30,41,59,0.16)',
-      'background:rgba(255,255,255,0.55)',
-      'backdrop-filter:blur(2px) saturate(100%)',
-      '-webkit-backdrop-filter:blur(2px) saturate(100%)',
-      'color:#1e293b','font-size:12px','outline:none',
-      'font-family:"Zen Kurenaido",system-ui,sans-serif','text-align:left'
-    ].join(';');
-    return i;
-  }
-
-  // ===== プロファイル一覧（外部管理） =====
-  var profiles = []; // [{ title, url }]
-
-  // --- アイランド1: プロファイル切替（= テーマ切替） ---
   var islandProfile = makeIsland();
   var rowProfile = makeRow();
   rowProfile.appendChild(makeLabel('プロファイル'));
@@ -228,97 +175,11 @@
   statusEl.style.cssText = 'font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;';
   statusEl.textContent = 'プロファイル未読込';
   islandProfile.appendChild(statusEl);
-  root.appendChild(islandProfile);
+  panel.appendChild(islandProfile);
 
-  // --- アイランド2: 壁紙 URL 手動入力 ---
-  var islandWall = makeIsland();
-  var wallLabelRow = makeRow();
-  wallLabelRow.appendChild(makeLabel('壁紙 URL'));
-  islandWall.appendChild(wallLabelRow);
-  var wallRow = document.createElement('div');
-  wallRow.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-start;';
-  var wallInput = makeInput('壁紙URL');
-  wallRow.appendChild(wallInput);
-  var applyWallBtn = makeBtn('適用');
-  applyWallBtn.addEventListener('click', function () {
-    var url = wallInput.value.trim();
-    if (!url) return;
-    applyTheme({ xmiIOL_wallpaper_url: url });
-    statusEl.textContent = '壁紙を適用しました';
-  });
-  wallRow.appendChild(applyWallBtn);
-  var resetWallBtn = makeBtn('デフォルト');
-  resetWallBtn.addEventListener('click', function () {
-    var video = getWallpaperVideo();
-    if (video) video.style.display = '';
-    document.body.style.backgroundImage = '';
-    statusEl.textContent = '壁紙をデフォルトに戻しました';
-  });
-  wallRow.appendChild(resetWallBtn);
-  islandWall.appendChild(wallRow);
-  root.appendChild(islandWall);
-
-  // --- アイランド3: アイコン URL 手動入力 ---
-  var islandIcon = makeIsland();
-  var iconLabelRow = makeRow();
-  iconLabelRow.appendChild(makeLabel('アイコン URL'));
-  islandIcon.appendChild(iconLabelRow);
-  var iconRow = document.createElement('div');
-  iconRow.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-start;';
-  var iconInput = makeInput('画像URL');
-  iconRow.appendChild(iconInput);
-  var applyIconBtn = makeBtn('適用');
-  applyIconBtn.addEventListener('click', function () {
-    var url = iconInput.value.trim();
-    if (!url) return;
-    applyTheme({ icon_url: url });
-    statusEl.textContent = 'アイコンを適用しました';
-  });
-  iconRow.appendChild(applyIconBtn);
-  var resetIconBtn = makeBtn('デフォルト');
-  resetIconBtn.addEventListener('click', function () {
-    var av = getAvatarImg();
-    if (av) av.remove();
-    window.__xmiIOLAvatarUrl = null;
-    statusEl.textContent = 'アイコンをデフォルトに戻しました';
-  });
-  iconRow.appendChild(resetIconBtn);
-  islandIcon.appendChild(iconRow);
-  root.appendChild(islandIcon);
-
-  // --- アイランド4: フォント URL 手動入力 ---
-  var islandFont = makeIsland();
-  var fontLabelRow = makeRow();
-  fontLabelRow.appendChild(makeLabel('Web フォント URL'));
-  islandFont.appendChild(fontLabelRow);
-  var fontRow = document.createElement('div');
-  fontRow.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-start;';
-  var fontInput = makeInput('Google Fonts の URL');
-  fontRow.appendChild(fontInput);
-  var applyFontBtn = makeBtn('適用');
-  applyFontBtn.addEventListener('click', function () {
-    var url = fontInput.value.trim();
-    if (!url) return;
-    applyTheme({ web_font: url });
-    statusEl.textContent = 'フォントを適用しました';
-  });
-  fontRow.appendChild(applyFontBtn);
-  var resetFontBtn = makeBtn('デフォルト');
-  resetFontBtn.addEventListener('click', function () {
-    var st = document.getElementById('xmiIOLFontOverride');
-    if (st) st.textContent = '';
-    var fontLink = ensureFontLink();
-    fontLink.href = 'https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap';
-    statusEl.textContent = 'フォントをデフォルトに戻しました';
-  });
-  fontRow.appendChild(resetFontBtn);
-  islandFont.appendChild(fontRow);
-  root.appendChild(islandFont);
-
-  // --- アイランド5: 情報パネル ---
   var islandInfo = makeIsland();
   var infoLabelRow = makeRow();
-  infoLabelRow.appendChild(makeLabel('入力パラメータ'));
+  infoLabelRow.appendChild(makeLabel('適用内容'));
   islandInfo.appendChild(infoLabelRow);
   var infoCard = document.createElement('div');
   infoCard.style.cssText = [
@@ -329,13 +190,12 @@
     '-webkit-backdrop-filter:blur(2px) saturate(100%)',
     'font-size:10px','line-height:1.4','color:#1e3a8a',
     'white-space:pre-wrap','word-break:break-word',
-    'max-height:80px','overflow-y:auto'
+    'max-height:160px','overflow-y:auto'
   ].join(';');
   infoCard.textContent = '(待機中)';
   islandInfo.appendChild(infoCard);
-  root.appendChild(islandInfo);
+  panel.appendChild(islandInfo);
 
-  // ===== プロファイル選択肢更新 =====
   function refreshProfileSelect() {
     profileSelect.innerHTML = '';
     if (profiles.length === 0) {
@@ -361,19 +221,14 @@
     } catch (e) {}
   }
 
-  // ===== 選択中プロファイルの yaml を取得して適用 =====
   function loadProfileAt(idx) {
     if (idx < 0 || idx >= profiles.length) return;
     var item = profiles[idx];
     infoCard.textContent = 'yaml を取得中: ' + item.url;
     fetchThemeYaml(item.url).then(function (text) {
       var theme = parseThemeYaml(text);
+      currentThemes = theme;
       applyTheme(theme);
-      if (theme.xmiIOL_wallpaper_url || theme.wallpaper_url) {
-        wallInput.value = theme.xmiIOL_wallpaper_url || theme.wallpaper_url;
-      }
-      if (theme.icon_url) iconInput.value = theme.icon_url;
-      if (theme.web_font) fontInput.value = theme.web_font;
       statusEl.textContent = 'プロファイル「' + item.title + '」を適用しました';
       infoCard.textContent = JSON.stringify(theme, null, 2);
       try { localStorage.setItem(ACTIVE_KEY, item.url); } catch (e) {}
@@ -388,23 +243,6 @@
     loadProfileAt(idx);
   });
 
-  // ===== マウント =====
-  var panel = document.createElement('div');
-  panel.id = 'xmiIOLThemePanel';
-  panel.style.cssText = [
-    'position:fixed','right:16px','top:16px','z-index:2147483646',
-    'width:300px','max-width:calc(100vw - 32px)',
-    'background:rgba(255,255,255,0.55)',
-    'border:1px solid rgba(30,41,59,0.16)','border-radius:4px',
-    'backdrop-filter:blur(2px) saturate(100%)',
-    '-webkit-backdrop-filter:blur(2px) saturate(100%)',
-    'box-shadow:0 4px 16px rgba(0,0,0,0.25)',
-    'box-sizing:border-box','overflow:hidden'
-  ].join(';');
-  panel.appendChild(root);
-  document.body.appendChild(panel);
-
-  // ===== プロファイル一覧の読み込み =====
   function loadProfiles() {
     if (Array.isArray(window.__xmiIOLThemeProfiles) && window.__xmiIOLThemeProfiles.length > 0) {
       profiles = window.__xmiIOLThemeProfiles.filter(function (x) {
@@ -433,8 +271,9 @@
         return profiles;
       });
     }
+    profiles = PROFILES.slice();
     refreshProfileSelect();
-    infoCard.textContent = 'プロファイル一覧が未設定です\n(window.__xmiIOLThemeProfiles または __xmiIOLThemeProfilesUrl)';
+    startInitial();
     return Promise.resolve(profiles);
   }
 
@@ -452,21 +291,29 @@
     loadProfileAt(startIdx);
   }
 
-  // ===== 初期化 =====
   loadProfiles();
 
-  // ===== グローバル公開 =====
+  if (typeof window.xmiIOL.onCleanup === 'function') {
+    window.xmiIOL.onCleanup(function () {
+      var st = document.getElementById('xmiIOLFontOverride');
+      if (st) st.textContent = '';
+      window.__xmiIOLTheme = null;
+    });
+  }
+
   window.__xmiIOLTheme = {
     applyTheme: applyTheme,
     parseThemeYaml: parseThemeYaml,
     fetchThemeYaml: fetchThemeYaml,
     extractFontFamily: extractFontFamily,
     applyTopFont: applyTopFont,
+    isVideoUrl: isVideoUrl,
     getProfiles: function () { return profiles; },
     loadProfiles: loadProfiles,
+    getCurrentTheme: function () { return currentThemes; },
     panel: panel,
     destroy: function () {
-      if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+      if (panel) panel.innerHTML = '';
       var st = document.getElementById('xmiIOLFontOverride');
       if (st) st.textContent = '';
       window.__xmiIOLTheme = null;

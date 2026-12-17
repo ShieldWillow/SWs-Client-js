@@ -16,6 +16,106 @@
   var injectState = null;
   var avatarLoop = null;
 
+  // ===== WSフック：メイン提供の一元通知に乗る =====
+  var myPlayerName = null;
+  var wsHooked = false;
+  var wsHandler = null;
+
+  function extractPlayerName(raw) {
+    try {
+      var arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return null;
+      for (var i = 0; i < arr.length; i++) {
+        var msg = arr[i];
+        if (!msg || msg.channel !== '/service/player') continue;
+        var data = msg.data;
+        if (!data || data.type !== 'message') continue;
+        if (data.id !== 14) continue;
+        var content = data.content;
+        if (typeof content === 'string') {
+          try { content = JSON.parse(content); } catch (e) {}
+        }
+        if (content && typeof content.playerName === 'string' && content.playerName) {
+          return content.playerName;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function getWsRegistry() {
+    if (window.xmiIOL && window.xmiIOL.ws && typeof window.xmiIOL.ws.add === 'function') {
+      return window.xmiIOL.ws;
+    }
+    if (window.__xmiIOL_WS && typeof window.__xmiIOL_WS.add === 'function') {
+      return window.__xmiIOL_WS;
+    }
+    return null;
+  }
+
+  function hookWebSocket() {
+    if (wsHooked) return true;
+    var reg = getWsRegistry();
+    if (!reg) {
+      console.warn('[xmiIOL avatar] WS registry not found (xmiIOL.ws / __xmiIOL_WS). playerName はDOMフォールバックのみになります');
+      return false;
+    }
+    wsHooked = true;
+    wsHandler = function (type, ws, data) {
+      if (type !== 'message') return;
+      var name = extractPlayerName(data);
+      if (name && name !== myPlayerName) {
+        myPlayerName = name;
+        console.log('[xmiIOL avatar] myPlayerName =', name);
+        try { updatePlayerNameDisplay(); } catch (e) {}
+      }
+    };
+    try {
+      reg.add(wsHandler);
+      window.__xmiIOLAvatarWsHandler = wsHandler;
+      return true;
+    } catch (e) {
+      console.warn('[xmiIOL avatar] ws.add failed:', e);
+      return false;
+    }
+  }
+
+  function unhookWebSocket() {
+    var reg = getWsRegistry();
+    if (reg && window.__xmiIOLAvatarWsHandler && typeof reg.remove === 'function') {
+      try { reg.remove(window.__xmiIOLAvatarWsHandler); } catch (e) {}
+    }
+    window.__xmiIOLAvatarWsHandler = null;
+    wsHandler = null;
+    wsHooked = false;
+  }
+
+  function getMyPlayerName() {
+    if (myPlayerName) return myPlayerName;
+    // フォールバック：DOMから取得（WS未提供・WS到着前）
+    try {
+      var el = document.querySelector('[data-functional-selector="nickname"]');
+      if (el) {
+        var txt = (el.textContent || '').trim();
+        if (!txt) {
+          var sib = el.nextSibling;
+          while (sib) {
+            if (sib.nodeType === 3) {
+              txt = (sib.textContent || '').trim();
+              if (txt) break;
+            } else if (sib.textContent) {
+              txt = (sib.textContent || '').trim();
+              if (txt) break;
+            }
+            sib = sib.nextSibling;
+          }
+        }
+        if (txt) return txt;
+      }
+    } catch (e) {}
+    return null;
+  }
+
   // ===== デザイン用ヘルパー =====
   function makeIsland() {
     var d = document.createElement('div');
@@ -96,33 +196,12 @@
   var SHEETS = {};
   var DIE_IDLE = null;
 
-  function getNickname() {
-    try {
-      var el = document.querySelector('[data-functional-selector="nickname"]');
-      if (!el) return null;
-      var txt = (el.textContent || '').trim();
-      if (!txt) {
-        var sib = el.nextSibling;
-        while (sib) {
-          if (sib.nodeType === 3) {
-            txt = (sib.textContent || '').trim();
-            if (txt) break;
-          } else if (sib.textContent) {
-            txt = (sib.textContent || '').trim();
-            if (txt) break;
-          }
-          sib = sib.nextSibling;
-        }
-      }
-      return txt || null;
-    } catch (e) { return null; }
-  }
-
   function applyNameOffset(node) {
-    if (!nickname) return;
+    var nm = getMyPlayerName();   // WS由来（フォールバックでDOM）
+    if (!nm) return;
     try {
       if (node.text === undefined) return;
-      if (String(node.text).indexOf(nickname) === -1) return;
+      if (String(node.text).indexOf(nm) === -1) return;
       if (typeof node.__origNameY !== 'number') {
         node.__origNameY = node.y;
       }
@@ -148,7 +227,6 @@
     } catch (e) {}
   }
 
-  // ===== スケール適用 =====
   function applyScale(node, scale) {
     if (!node || !node.scale) return;
     if (typeof node.__origScaleX !== 'number') {
@@ -404,13 +482,18 @@
     return state;
   }
 
+  // ===== 自分のキャラクター特定 =====
+  function findMyCharacter(stage) {
+    var name = getMyPlayerName();
+    if (!name || !stage) return null;
+    var nodeName = 'character_' + name;
+    return walk(stage, function (c) {
+      return c && c.name === nodeName && !c._destroyed;
+    });
+  }
+
   function startInjectLoop(bitmaps) {
     if (avatarLoop) { try { cancelAnimationFrame(avatarLoop); } catch (e) {} avatarLoop = null; }
-    if (window.__amiyaLoop) { try { cancelAnimationFrame(window.__amiyaLoop); } catch (e) {} }
-    if (window.__amiyaInject) { try { window.__amiyaInject.alive = false; } catch (e) {} }
-    if (window.__amiyaWatch) { try { clearInterval(window.__amiyaWatch); } catch (e) {} window.__amiyaWatch = null; }
-    if (window.__amiyaAutoReinject) { try { clearInterval(window.__amiyaAutoReinject); } catch (e) {} window.__amiyaAutoReinject = null; }
-    if (window.__nameBoostLoop) { try { cancelAnimationFrame(window.__nameBoostLoop); } catch (e) {} window.__nameBoostLoop = null; }
 
     var lastT = performance.now();
 
@@ -418,11 +501,7 @@
       if (!injectState || !injectState.alive) return;
       try {
         var stage = getStage();
-        var foundP = null;
-        if (stage) {
-          foundP = walk(stage, function (c) { return c && c.name === 'character_gew' && !c._destroyed; });
-          if (!foundP) foundP = walk(stage, function (c) { return c && /^character_/.test(c.name || '') && !c._destroyed; });
-        }
+        var foundP = findMyCharacter(stage);
         if (foundP && foundP !== window.__player) {
           if (readyForInject(foundP)) {
             window.__player = foundP;
@@ -449,7 +528,13 @@
       nicknameTick++;
       if (nicknameTick >= 60) {
         nicknameTick = 0;
-        try { var nn = getNickname(); if (nn !== nickname) nickname = nn; } catch (e) {}
+        try {
+          var nn = getMyPlayerName();   // WS由来
+          if (nn !== nickname) {
+            nickname = nn;
+            if (nickname) updatePlayerNameDisplay();
+          }
+        } catch (e) {}
       }
       if (nickname) {
         try {
@@ -508,13 +593,14 @@
       try {
         var stage0 = getStage();
         if (!stage0) { avatarLoop = requestAnimationFrame(tryStart); return; }
-        var p = walk(stage0, function (c) { return c.name === 'character_gew' && !c._destroyed; });
-        if (!p) p = walk(stage0, function (c) { return /^character_/.test(c.name || '') && !c._destroyed; });
+        if (!getMyPlayerName()) { avatarLoop = requestAnimationFrame(tryStart); return; }
+        var p = findMyCharacter(stage0);
         if (!p || !readyForInject(p)) { avatarLoop = requestAnimationFrame(tryStart); return; }
         window.__player = p;
         injectState = injectAll(p, bitmaps);
         window.__amiyaInject = injectState;
-        nickname = getNickname();
+        nickname = getMyPlayerName();   // WS由来
+        updatePlayerNameDisplay();
         lastT = performance.now();
         avatarLoop = requestAnimationFrame(loop);
       } catch (e) {
@@ -528,11 +614,7 @@
   function stopInjectLoop() {
     if (injectState) { try { injectState.alive = false; } catch (e) {} injectState = null; }
     if (avatarLoop) { try { cancelAnimationFrame(avatarLoop); } catch (e) {} avatarLoop = null; }
-    if (window.__amiyaLoop) { try { cancelAnimationFrame(window.__amiyaLoop); } catch (e) {} window.__amiyaLoop = null; }
     if (window.__amiyaInject) { try { window.__amiyaInject.alive = false; } catch (e) {} window.__amiyaInject = null; }
-    if (window.__amiyaWatch) { try { clearInterval(window.__amiyaWatch); } catch (e) {} window.__amiyaWatch = null; }
-    if (window.__amiyaAutoReinject) { try { clearInterval(window.__amiyaAutoReinject); } catch (e) {} window.__amiyaAutoReinject = null; }
-    if (window.__nameBoostLoop) { try { cancelAnimationFrame(window.__nameBoostLoop); } catch (e) {} window.__nameBoostLoop = null; }
     window.__nameBoostStop = function () {
       nickname = null;
       resetNameOffsets();
@@ -814,10 +896,26 @@
   rowProfile.appendChild(profileSelect);
   islandProfile.appendChild(rowProfile);
 
+  var rowPlayer = makeRow();
+  rowPlayer.appendChild(makeLabel('対象プレイヤー'));
+  var playerNameEl = makeLabel('(WS待機中)');
+  playerNameEl.style.cssText = 'font-size:11px;color:#0369a1;font-weight:bold;letter-spacing:0.02em;';
+  rowPlayer.appendChild(playerNameEl);
+  islandProfile.appendChild(rowPlayer);
+
   var statusEl = makeStatus();
   statusEl.textContent = 'プロファイル未読込';
   islandProfile.appendChild(statusEl);
   panel.appendChild(islandProfile);
+
+  function updatePlayerNameDisplay() {
+    var nm = getMyPlayerName();
+    if (nm) {
+      playerNameEl.textContent = nm + ' (character_' + nm + ')';
+    } else {
+      playerNameEl.textContent = '(WS待機中)';
+    }
+  }
 
   function refreshProfileSelect() {
     profileSelect.innerHTML = '';
@@ -927,13 +1025,23 @@
     });
   }
 
+  // ===== 初期化 =====
+  hookWebSocket();
   loadProfiles();
+
+  var playerNameTimer = setInterval(updatePlayerNameDisplay, 500);
+  window.__xmiIOLAvatarPlayerNameTimer = playerNameTimer;
 
   // ===== クリーンアップ =====
   function destroyAll() {
     stopInjectLoop();
+    unhookWebSocket();
     resetNameOffsets();
     resetScales();
+    if (window.__xmiIOLAvatarPlayerNameTimer) {
+      try { clearInterval(window.__xmiIOLAvatarPlayerNameTimer); } catch (e) {}
+      window.__xmiIOLAvatarPlayerNameTimer = null;
+    }
     if (panel) panel.innerHTML = '';
     window.__xmiIOLAvatar = null;
   }
@@ -950,6 +1058,7 @@
     resolveUrl: resolveUrl,
     getProfiles: function () { return profiles; },
     loadProfiles: loadProfiles,
+    getMyPlayerName: getMyPlayerName,
     panel: panel,
     destroy: destroyAll
   };

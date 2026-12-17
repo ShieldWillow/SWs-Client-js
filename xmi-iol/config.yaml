@@ -7,3 +7,5 @@ external_urls:
     memo: Robbery Tile
   - url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/theme.txt
     memo: theme
+  - url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/Replace_Player_Visual.txt
+    memo: Avatar Replace

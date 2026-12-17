@@ -1,9 +1,17 @@
 idle: amiya/sprite_sheet_relax.png
 idle_frame: 45
+idle_Scale: 1.0
+
 walk: amiya/sprite_sheet_walk_R.png
 walk_frame: 45
+walk_Scale: 1.0
+
 die: amiya/sprite_sheet_die.png
 die_frame: 50
+die_Scale: 1.0
+
 die_idle: amiya/sprite_sheet_die_idle.png
 die_idle_frame: 30
+die_idle_Scale: 1.0
+
 Name_Height: -105

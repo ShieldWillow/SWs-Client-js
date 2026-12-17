@@ -1,0 +1,735 @@
+(function () {
+  'use strict';
+
+  if (window.__xmiIOLAvatar) return;
+  if (!window.xmiIOL || typeof window.xmiIOL.addTab !== 'function') {
+    console.warn('[xmiIOL avatar] main GUI (window.xmiIOL) not found');
+    return;
+  }
+
+  var ACTIVE_KEY = '__xmiIOLAvatarActiveProfile';
+  var BASE_URL = 'https://raw.githubusercontent.com/ShieldWillow/SWs-Client-js/refs/heads/main/xmi-iol/avatar/';
+
+  var PROFILES = [
+    {
+      title: 'Amiya',
+      url: 'https://shieldwillow.github.io/SWs-Client-js/xmi-iol/avatar/amiya.yaml'
+    }
+  ];
+
+  var profiles = [];
+  var currentAvatar = null;
+  var injectState = null;
+  var avatarLoop = null;
+
+  // ===== デザイン用ヘルパー =====
+  function makeIsland() {
+    var d = document.createElement('div');
+    d.style.cssText = [
+      'border-radius:4px', 'background:rgba(255,255,255,0.38)',
+      'border:1px solid rgba(30,41,59,0.14)',
+      'backdrop-filter:blur(2px) saturate(100%)',
+      '-webkit-backdrop-filter:blur(2px) saturate(100%)',
+      'padding:8px 10px', 'box-sizing:border-box', 'display:flex',
+      'flex-direction:column', 'gap:6px'
+    ].join(';');
+    return d;
+  }
+  function makeRow() {
+    var d = document.createElement('div');
+    d.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;';
+    return d;
+  }
+  function makeLabel(text) {
+    var s = document.createElement('span');
+    s.textContent = text;
+    s.style.cssText = 'font-size:12px;color:#475569;letter-spacing:0.02em;';
+    return s;
+  }
+  function makeSelect() {
+    var s = document.createElement('select');
+    s.style.cssText = [
+      'min-height:28px', 'padding:4px 6px', 'border-radius:4px',
+      'border:1px solid rgba(30,41,59,0.16)',
+      'background:rgba(255,255,255,0.55)',
+      'backdrop-filter:blur(2px) saturate(100%)',
+      '-webkit-backdrop-filter:blur(2px) saturate(100%)',
+      'color:#1e293b', 'font-size:12px',
+      'font-family:"Zen Kurenaido",system-ui,sans-serif', 'outline:none'
+    ].join(';');
+    return s;
+  }
+  function makeStatus() {
+    var d = document.createElement('div');
+    d.style.cssText = 'font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;';
+    return d;
+  }
+
+  // ===== キャラクター注入エンジン =====
+  function getApp() { return window.__PIXI_APP__; }
+  function getStage() { var a = getApp(); return a && a.stage ? a.stage : null; }
+
+  function walk(c, fn) {
+    if (!c) return null;
+    try { if (fn(c)) return c; } catch (e) {}
+    if (c.children) for (var i = 0; i < c.children.length; i++) {
+      var r = walk(c.children[i], fn); if (r) return r;
+    }
+    return null;
+  }
+  function find(c, n) {
+    if (!c) return null;
+    if (c.name === n) return c;
+    if (c.children) for (var i = 0; i < c.children.length; i++) {
+      var r = find(c.children[i], n); if (r) return r;
+    }
+    return null;
+  }
+  function isAlive(node) {
+    try { return !!(node && node.transform && node.parent && !node._destroyed); }
+    catch (e) { return false; }
+  }
+  function readyForInject(pp) { return !!find(pp, 'bodyIdle'); }
+
+  var HIDE = ['head', 'headHelmet', 'headAvatar', 'handsRunning', 'handsWin', 'dust',
+              'bodyWin', 'deathBackLayer', 'deathFrontLayer'];
+  var COLS = 10, FRAME_W = 1000, FRAME_H = 1000, FPS = 60;
+  var OFFSET_Y = 210;
+  var NAME_OFFSET_Y = -105;
+  var nickname = null;
+  var nicknameTick = 0;
+
+  // プロファイルから構築される SHEETS
+  var SHEETS = {};
+  var DIE_IDLE = null;
+
+  function getNickname() {
+    try {
+      var el = document.querySelector('[data-functional-selector="nickname"]');
+      if (!el) return null;
+      var txt = (el.textContent || '').trim();
+      if (!txt) {
+        var sib = el.nextSibling;
+        while (sib) {
+          if (sib.nodeType === 3) {
+            txt = (sib.textContent || '').trim();
+            if (txt) break;
+          } else if (sib.textContent) {
+            txt = (sib.textContent || '').trim();
+            if (txt) break;
+          }
+          sib = sib.nextSibling;
+        }
+      }
+      return txt || null;
+    } catch (e) { return null; }
+  }
+
+  function applyNameOffset(node) {
+    if (!nickname) return;
+    try {
+      if (node.text === undefined) return;
+      if (String(node.text).indexOf(nickname) === -1) return;
+      if (typeof node.__origNameY !== 'number') {
+        node.__origNameY = node.y;
+      }
+      node.y = node.__origNameY + NAME_OFFSET_Y;
+      node.__nameOffsetApplied = true;
+    } catch (e) {}
+  }
+
+  function loadBitmap(url) {
+    return fetch(url).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.blob();
+    }).then(function (blob) {
+      return createImageBitmap(blob);
+    });
+  }
+
+  function hideNodes(pp) {
+    HIDE.forEach(function (name) {
+      var n = find(pp, name);
+      if (!n) return;
+      if (n.__amiyaHidden) return;
+      try {
+        Object.defineProperty(n, 'visible', {
+          configurable: true,
+          get: function () { return false; },
+          set: function (v) {}
+        });
+        n.__amiyaHidden = true;
+      } catch (e) {}
+    });
+  }
+
+  function forceFrame(tex, frameIdx) {
+    var col = frameIdx % COLS;
+    var row = Math.floor(frameIdx / COLS);
+    var x = col * FRAME_W, y = row * FRAME_H;
+    var RectCtor = null;
+    try { RectCtor = tex.frame && tex.frame.constructor; } catch (e) {}
+    if (!RectCtor) { try { RectCtor = tex.orig && tex.orig.constructor; } catch (e) {} }
+    if (!RectCtor) { return false; }
+    var rect = new RectCtor(x, y, FRAME_W, FRAME_H);
+    try { tex.frame = rect; } catch (e) {}
+    try { tex._frame = rect; } catch (e) {}
+    try { tex.noFrame = false; } catch (e) {}
+    try { tex._noFrame = false; } catch (e) {}
+    try {
+      var cur = tex.frame;
+      if (!cur || cur.width !== FRAME_W || cur.height !== FRAME_H) {
+        Object.defineProperty(tex, 'frame', {
+          configurable: true,
+          get: function () { return rect; },
+          set: function (v) {}
+        });
+      }
+    } catch (e) {}
+    try {
+      var f = tex.frame;
+      return !!(f && f.width === FRAME_W && f.height === FRAME_H);
+    } catch (e) { return false; }
+  }
+
+  function buildOwnTextures(node, bmp, frames) {
+    var template = node.textures[0];
+    var bt = template.baseTexture;
+    try { bt.resource.source = bmp; } catch (e) {}
+    try { bt.resource._width = bmp.width; } catch (e) {}
+    try { bt.resource._height = bmp.height; } catch (e) {}
+    try { bt.width = bmp.width; } catch (e) {}
+    try { bt.height = bmp.height; } catch (e) {}
+    try { bt.update(); } catch (e) {}
+    var arr = [];
+    var RectCtor = template.frame.constructor;
+    for (var i = 0; i < frames; i++) {
+      var t = template.clone();
+      try { t.baseTexture = bt; } catch (e) {}
+      var ok = forceFrame(t, i);
+      if (!ok) console.warn('forceFrame failed for frame ' + i);
+      if (t.orig) {
+        try { t.orig = new RectCtor(0, 0, FRAME_W, FRAME_H); } catch (e) {}
+      }
+      if (typeof t.updateUvs === 'function') { try { t.updateUvs(); } catch (e) {} }
+      arr.push(t);
+    }
+    return arr;
+  }
+
+  function neutralize(node, name) {
+    try {
+      Object.defineProperty(node, 'currentFrame', {
+        configurable: true,
+        get: function () { return this.__amiyaFrame || 0; },
+        set: function (v) {}
+      });
+    } catch (e) {}
+    try {
+      var proto = Object.getPrototypeOf(node);
+      var texDesc = null;
+      while (proto) {
+        var d = Object.getOwnPropertyDescriptor(proto, 'texture');
+        if (d && d.set) { texDesc = d; break; }
+        proto = Object.getPrototypeOf(proto);
+      }
+      if (texDesc && texDesc.set) {
+        node.__texHooked = true;
+        node.__origTexSet = texDesc.set;
+        Object.defineProperty(node, 'texture', {
+          configurable: true,
+          get: function () { return this._texture; },
+          set: function (v) {}
+        });
+      }
+    } catch (e) {}
+    if (name === 'bodyIdle') {
+      try {
+        Object.defineProperty(node, 'visible', {
+          configurable: true,
+          get: function () {
+            try {
+              var pp = window.__player;
+              if (!pp) return true;
+              var br = find(pp, 'bodyRunning');
+              var dm = find(pp, 'deathMiddleLayer');
+              if (br && br.visible) return false;
+              if (dm && dm.visible) return false;
+              return true;
+            } catch (e) { return true; }
+          },
+          set: function (v) {}
+        });
+      } catch (e) {}
+    }
+    try { Object.defineProperty(node, 'update', { configurable: true, value: function () {} }); } catch (e) {}
+    try { Object.defineProperty(node, 'play', { configurable: true, value: function () { return this; } }); } catch (e) {}
+    try { Object.defineProperty(node, 'stop', { configurable: true, value: function () { return this; } }); } catch (e) {}
+    try { Object.defineProperty(node, 'playing', { configurable: true, get: function () { return false; }, set: function (v) {} }); } catch (e) {}
+    try { Object.defineProperty(node, 'autoUpdate', { configurable: true, get: function () { return false; }, set: function (v) {} }); } catch (e) {}
+  }
+
+  function updateUVsFromIdx(node, tex, frameIdx) {
+    try {
+      var col = frameIdx % COLS;
+      var row = Math.floor(frameIdx / COLS);
+      var bt = tex.baseTexture;
+      var btW = bt.width, btH = bt.height;
+      var fx = col * FRAME_W, fy = row * FRAME_H;
+      var u0 = fx / btW, v0 = fy / btH;
+      var u1 = (fx + FRAME_W) / btW, v1 = (fy + FRAME_H) / btH;
+      var uvs = node.uvs;
+      if (!uvs) return;
+      uvs[0] = u0; uvs[1] = v0;
+      uvs[2] = u1; uvs[3] = v0;
+      uvs[4] = u1; uvs[5] = v1;
+      uvs[6] = u0; uvs[7] = v1;
+    } catch (e) {}
+  }
+
+  function applyOffset(node) {
+    if (!node) return;
+    if (typeof node.__origY !== 'number') { node.__origY = node.y; }
+    try { node.y = node.__origY + OFFSET_Y; } catch (e) {}
+  }
+
+  function refreshNode(node, tex, frameIdx) {
+    try {
+      try {
+        var f = tex.frame;
+        if (!f || f.width !== FRAME_W || f.height !== FRAME_H) {
+          forceFrame(tex, frameIdx);
+        }
+      } catch (e) {}
+      if (node.__origTexSet) {
+        node.__origTexSet.call(node, tex);
+      } else {
+        node._texture = tex;
+      }
+      node._textureID = -1;
+      node._textureTrimmedID = -1;
+      node._transformID = -1;
+      node._updateID = (node._updateID || 0) + 1;
+      if (typeof frameIdx === 'number') {
+        updateUVsFromIdx(node, tex, frameIdx);
+      }
+      if (typeof node.updateUvs === 'function') { try { node.updateUvs(); } catch (e) {} }
+      if (typeof node.calculateVertices === 'function') { try { node.calculateVertices(); } catch (e) {} }
+    } catch (e) {}
+  }
+
+  function injectNode(pp, name, st, bitmaps) {
+    var node = find(pp, name);
+    if (!node) return null;
+    if (!bitmaps[name]) return null;
+    neutralize(node, name);
+    var ownTextures = buildOwnTextures(node, bitmaps[name], SHEETS[name].frames);
+    node.__ownTextures = ownTextures;
+    node.__amiyaFrame = 0;
+    applyOffset(node);
+    if (!st) {
+      st = { node: node, textures: ownTextures, frames: SHEETS[name].frames, frameIndex: 0 };
+    } else {
+      st.node = node;
+      st.textures = ownTextures;
+      st.frames = SHEETS[name].frames;
+      st.frameIndex = 0;
+    }
+    if (name === 'deathMiddleLayer' && bitmaps.dieIdle && DIE_IDLE) {
+      st.idleTextures = buildOwnTextures(node, bitmaps.dieIdle, DIE_IDLE.frames);
+      st.idleFrames = DIE_IDLE.frames;
+      st.dieStage = 'die';
+    }
+    return st;
+  }
+
+  function injectAll(pp, bitmaps) {
+    hideNodes(pp);
+    var state = { alive: true, nodes: {}, bitmaps: bitmaps };
+    for (var name in SHEETS) {
+      var st = injectNode(pp, name, null, bitmaps);
+      if (st) state.nodes[name] = st;
+    }
+    return state;
+  }
+
+  // ===== メインループ =====
+  function startInjectLoop(bitmaps) {
+    if (avatarLoop) { try { cancelAnimationFrame(avatarLoop); } catch (e) {} avatarLoop = null; }
+    if (window.__amiyaLoop) { try { cancelAnimationFrame(window.__amiyaLoop); } catch (e) {} }
+    if (window.__amiyaInject) { try { window.__amiyaInject.alive = false; } catch (e) {} }
+    if (window.__amiyaWatch) { try { clearInterval(window.__amiyaWatch); } catch (e) {} window.__amiyaWatch = null; }
+    if (window.__amiyaAutoReinject) { try { clearInterval(window.__amiyaAutoReinject); } catch (e) {} window.__amiyaAutoReinject = null; }
+    if (window.__nameBoostLoop) { try { cancelAnimationFrame(window.__nameBoostLoop); } catch (e) {} window.__nameBoostLoop = null; }
+
+    var stage0 = getStage();
+    if (!stage0) return;
+    var p = walk(stage0, function (c) { return c.name === 'character_gew' && !c._destroyed; });
+    if (!p) p = walk(stage0, function (c) { return /^character_/.test(c.name || '') && !c._destroyed; });
+    if (!p) return;
+    window.__player = p;
+
+    injectState = injectAll(p, bitmaps);
+    window.__amiyaInject = injectState;
+    nickname = getNickname();
+
+    var lastT = performance.now();
+    function loop(now) {
+      if (!injectState || !injectState.alive) return;
+      try {
+        var stage = getStage();
+        var foundP = null;
+        if (stage) {
+          foundP = walk(stage, function (c) { return c && c.name === 'character_gew' && !c._destroyed; });
+          if (!foundP) foundP = walk(stage, function (c) { return c && /^character_/.test(c.name || '') && !c._destroyed; });
+        }
+        if (foundP && foundP !== window.__player) {
+          if (readyForInject(foundP)) {
+            window.__player = foundP;
+            injectState.alive = false;
+            injectState = injectAll(foundP, bitmaps);
+            window.__amiyaInject = injectState;
+            lastT = now;
+            avatarLoop = requestAnimationFrame(loop);
+            return;
+          }
+        }
+        if (foundP && isAlive(foundP)) {
+          hideNodes(foundP);
+          for (var name in SHEETS) {
+            var st = injectState.nodes[name];
+            if (!st || !isAlive(st.node)) {
+              var newSt = injectNode(foundP, name, st || null, bitmaps);
+              if (newSt) injectState.nodes[name] = newSt;
+            }
+          }
+        }
+      } catch (e) { console.error('reinject error: ' + e.message); }
+
+      nicknameTick++;
+      if (nicknameTick >= 60) {
+        nicknameTick = 0;
+        try { var nn = getNickname(); if (nn !== nickname) nickname = nn; } catch (e) {}
+      }
+      if (nickname) {
+        try {
+          var stgName = getStage();
+          if (stgName) walk(stgName, function (c) { applyNameOffset(c); return false; });
+        } catch (e) {}
+      }
+
+      var dt = (now - lastT) / 1000; lastT = now;
+      if (dt > 0.1) dt = 0.1;
+
+      for (var name in injectState.nodes) {
+        var st = injectState.nodes[name];
+        var node = st.node;
+        if (!node) continue;
+        if (node._destroyed || !node.transform || !node.parent) continue;
+        applyOffset(node);
+
+        var tex;
+        var frameIdx;
+        if (name === 'deathMiddleLayer' && st.idleTextures) {
+          if (node.visible) {
+            if (st.dieStage === 'die') {
+              st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
+              frameIdx = Math.floor(st.frameIndex);
+              node.__amiyaFrame = frameIdx;
+              tex = st.textures[frameIdx];
+              if (st.frameIndex >= st.frames) { st.dieStage = 'idle'; st.frameIndex = 0; }
+            } else {
+              st.frameIndex = (st.frameIndex + dt * FPS) % st.idleFrames;
+              frameIdx = Math.floor(st.frameIndex);
+              node.__amiyaFrame = frameIdx;
+              tex = st.idleTextures[frameIdx];
+            }
+          } else {
+            if (st.dieStage !== 'die') { st.dieStage = 'die'; st.frameIndex = 0; }
+            frameIdx = 0;
+            tex = st.textures[0];
+          }
+        } else {
+          st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
+          frameIdx = Math.floor(st.frameIndex);
+          node.__amiyaFrame = frameIdx;
+          tex = st.textures[frameIdx];
+        }
+        refreshNode(node, tex, frameIdx);
+      }
+      avatarLoop = requestAnimationFrame(loop);
+    }
+    avatarLoop = requestAnimationFrame(loop);
+  }
+
+  function stopInjectLoop() {
+    if (injectState) { try { injectState.alive = false; } catch (e) {} injectState = null; }
+    if (avatarLoop) { try { cancelAnimationFrame(avatarLoop); } catch (e) {} avatarLoop = null; }
+    if (window.__amiyaLoop) { try { cancelAnimationFrame(window.__amiyaLoop); } catch (e) {} window.__amiyaLoop = null; }
+    if (window.__amiyaInject) { try { window.__amiyaInject.alive = false; } catch (e) {} window.__amiyaInject = null; }
+    if (window.__amiyaWatch) { try { clearInterval(window.__amiyaWatch); } catch (e) {} window.__amiyaWatch = null; }
+    if (window.__amiyaAutoReinject) { try { clearInterval(window.__amiyaAutoReinject); } catch (e) {} window.__amiyaAutoReinject = null; }
+    if (window.__nameBoostLoop) { try { cancelAnimationFrame(window.__nameBoostLoop); } catch (e) {} window.__nameBoostLoop = null; }
+    window.__nameBoostStop = function () {
+      nickname = null;
+      try {
+        var stg = getStage();
+        if (stg) {
+          walk(stg, function (c) {
+            try {
+              if (c.__nameOffsetApplied && typeof c.__origNameY === 'number') {
+                c.y = c.__origNameY;
+                c.__nameOffsetApplied = false;
+              }
+            } catch (e) {}
+            return false;
+          });
+        }
+      } catch (e) {}
+    };
+  }
+
+  // ===== プロファイル処理 =====
+  function parseAvatarYaml(text) {
+    var avatar = {};
+    var lines = String(text).split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (/^\s*#/.test(line) || /^\s*$/.test(line)) continue;
+      var m = line.match(/^\s*([A-Za-z0-9_\-]+)\s*:\s*(.+?)\s*$/);
+      if (m) {
+        var key = m[1];
+        var val = m[2].replace(/^["']|["']$/g, '');
+        avatar[key] = val;
+      }
+    }
+    return avatar;
+  }
+
+  function fetchAvatarYaml(url) {
+    return fetch(url).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.text();
+    });
+  }
+
+  function resolveUrl(val) {
+    if (!val) return null;
+    if (/^https?:\/\//i.test(val)) return val;
+    return BASE_URL + val.replace(/^\/+/, '');
+  }
+
+  function parseIntOr(val, fallback) {
+    var n = parseInt(val, 10);
+    return (isNaN(n) || n <= 0) ? fallback : n;
+  }
+
+  // 8キー: idle / idle_frame / walk / walk_frame / die / die_frame / die_idle / die_idle_frame
+  function buildSheetsFromProfile(profile) {
+    SHEETS = {};
+    DIE_IDLE = null;
+    if (!profile) return {};
+
+    var fileMap = {};
+
+    if (profile.idle) {
+      SHEETS.bodyIdle = {
+        file: profile.idle,
+        frames: parseIntOr(profile.idle_frame, 45)
+      };
+      fileMap.bodyIdle = resolveUrl(profile.idle);
+    }
+    if (profile.walk) {
+      SHEETS.bodyRunning = {
+        file: profile.walk,
+        frames: parseIntOr(profile.walk_frame, 45)
+      };
+      fileMap.bodyRunning = resolveUrl(profile.walk);
+    }
+    if (profile.die) {
+      SHEETS.deathMiddleLayer = {
+        file: profile.die,
+        frames: parseIntOr(profile.die_frame, 50)
+      };
+      fileMap.deathMiddleLayer = resolveUrl(profile.die);
+    }
+    if (profile.die_idle) {
+      DIE_IDLE = {
+        file: profile.die_idle,
+        frames: parseIntOr(profile.die_idle_frame, 30)
+      };
+      fileMap.dieIdle = resolveUrl(profile.die_idle);
+    }
+    return fileMap;
+  }
+
+  function applyAvatarProfile(profile, statusEl) {
+    if (!profile || typeof profile !== 'object') return;
+    currentAvatar = profile;
+    statusEl.textContent = 'スプライトを取得中...';
+
+    stopInjectLoop();
+
+    var fileMap = buildSheetsFromProfile(profile);
+    var keys = Object.keys(fileMap);
+    if (keys.length === 0) {
+      statusEl.textContent = 'プロファイルに画像キーがありません';
+      return;
+    }
+
+    var bitmaps = {};
+    var failed = [];
+    Promise.all(keys.map(function (k) {
+      return loadBitmap(fileMap[k]).then(function (bmp) {
+        bitmaps[k] = bmp;
+      }).catch(function (e) {
+        failed.push(k + ': ' + (e && e.message ? e.message : e));
+      });
+    })).then(function () {
+      if (failed.length > 0) {
+        statusEl.textContent = '一部読込失敗: ' + failed.join(' / ');
+      } else {
+        statusEl.textContent = 'プロファイル「' + (profile.title || '') + '」を適用しました';
+      }
+      window.__amiyaBitmaps = bitmaps;
+      if (Object.keys(bitmaps).length > 0) {
+        startInjectLoop(bitmaps);
+      }
+    });
+  }
+
+  // ===== UI 構築 =====
+  var panel = window.xmiIOL.addTab('avatar', 'Avatar');
+  panel.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+
+  var islandProfile = makeIsland();
+  var rowProfile = makeRow();
+  rowProfile.appendChild(makeLabel('プロファイル'));
+  var profileSelect = makeSelect();
+  rowProfile.appendChild(profileSelect);
+  islandProfile.appendChild(rowProfile);
+
+  var statusEl = makeStatus();
+  statusEl.textContent = 'プロファイル未読込';
+  islandProfile.appendChild(statusEl);
+  panel.appendChild(islandProfile);
+
+  function refreshProfileSelect() {
+    profileSelect.innerHTML = '';
+    if (profiles.length === 0) {
+      var opt0 = document.createElement('option');
+      opt0.value = '';
+      opt0.textContent = '(プロファイル未定義)';
+      profileSelect.appendChild(opt0);
+      return;
+    }
+    profiles.forEach(function (item, idx) {
+      var opt = document.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = item.title;
+      profileSelect.appendChild(opt);
+    });
+    try {
+      var active = localStorage.getItem(ACTIVE_KEY);
+      if (active !== null) {
+        for (var i = 0; i < profiles.length; i++) {
+          if (profiles[i].url === active) { profileSelect.value = String(i); break; }
+        }
+      }
+    } catch (e) {}
+  }
+
+  function loadProfileAt(idx) {
+    if (idx < 0 || idx >= profiles.length) return;
+    var item = profiles[idx];
+    statusEl.textContent = 'yaml を取得中: ' + item.url;
+    fetchAvatarYaml(item.url).then(function (text) {
+      var avatar = parseAvatarYaml(text);
+      avatar.title = item.title;
+      avatar.url = item.url;
+      applyAvatarProfile(avatar, statusEl);
+      try { localStorage.setItem(ACTIVE_KEY, item.url); } catch (e) {}
+    }).catch(function (err) {
+      statusEl.textContent = 'yaml 取得失敗: ' + (err && err.message ? err.message : err);
+    });
+  }
+
+  profileSelect.addEventListener('change', function () {
+    var idx = parseInt(profileSelect.value, 10);
+    if (isNaN(idx)) return;
+    loadProfileAt(idx);
+  });
+
+  function startInitial() {
+    if (profiles.length === 0) return;
+    var activeUrl = null;
+    try { activeUrl = localStorage.getItem(ACTIVE_KEY); } catch (e) {}
+    var startIdx = 0;
+    if (activeUrl) {
+      for (var i = 0; i < profiles.length; i++) {
+        if (profiles[i].url === activeUrl) { startIdx = i; break; }
+      }
+    }
+    profileSelect.value = String(startIdx);
+    loadProfileAt(startIdx);
+  }
+
+  function loadProfiles() {
+    if (Array.isArray(window.__xmiIOLAvatarProfiles) && window.__xmiIOLAvatarProfiles.length > 0) {
+      profiles = window.__xmiIOLAvatarProfiles.filter(function (x) {
+        return x && typeof x.title === 'string' && typeof x.url === 'string';
+      });
+      refreshProfileSelect();
+      startInitial();
+      return Promise.resolve(profiles);
+    }
+    if (window.__xmiIOLAvatarProfilesUrl) {
+      return fetch(window.__xmiIOLAvatarProfilesUrl).then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      }).then(function (arr) {
+        if (Array.isArray(arr)) {
+          profiles = arr.filter(function (x) {
+            return x && typeof x.title === 'string' && typeof x.url === 'string';
+          });
+        }
+        refreshProfileSelect();
+        startInitial();
+        return profiles;
+      }).catch(function (err) {
+        statusEl.textContent = 'プロファイル一覧取得失敗: ' + (err && err.message ? err.message : err);
+        refreshProfileSelect();
+        return profiles;
+      });
+    }
+    profiles = PROFILES.slice();
+    refreshProfileSelect();
+    startInitial();
+    return Promise.resolve(profiles);
+  }
+
+  loadProfiles();
+
+  // ===== クリーンアップ =====
+  function destroyAll() {
+    stopInjectLoop();
+    if (panel) panel.innerHTML = '';
+    window.__xmiIOLAvatar = null;
+  }
+
+  if (typeof window.xmiIOL.onCleanup === 'function') {
+    window.xmiIOL.onCleanup(destroyAll);
+  }
+
+  window.__xmiIOLAvatar = {
+    applyAvatarProfile: applyAvatarProfile,
+    parseAvatarYaml: parseAvatarYaml,
+    fetchAvatarYaml: fetchAvatarYaml,
+    buildSheetsFromProfile: buildSheetsFromProfile,
+    resolveUrl: resolveUrl,
+    getProfiles: function () { return profiles; },
+    loadProfiles: loadProfiles,
+    panel: panel,
+    destroy: destroyAll
+  };
+})();

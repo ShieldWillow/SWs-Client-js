@@ -13,7 +13,7 @@
   var PROFILES = [
     {
       title: 'Amiya',
-      url: 'https://shieldwillow.github.io/SWs-Client-js/xmi-iol/avatar/amiya.yaml'
+      url: 'https://shieldwillow.github.io/SWs-Client-js/xmi-iol/avatar/amiya/amiya_01.yaml'
     }
   ];
 
@@ -95,7 +95,7 @@
               'bodyWin', 'deathBackLayer', 'deathFrontLayer'];
   var COLS = 10, FRAME_W = 1000, FRAME_H = 1000, FPS = 60;
   var OFFSET_Y = 210;
-  var NAME_OFFSET_Y = -105;
+  var NAME_OFFSET_Y = -105; // デフォルト値（プロファイルの Name_Height で上書き）
   var nickname = null;
   var nicknameTick = 0;
 
@@ -135,6 +135,23 @@
       }
       node.y = node.__origNameY + NAME_OFFSET_Y;
       node.__nameOffsetApplied = true;
+    } catch (e) {}
+  }
+
+  function resetNameOffsets() {
+    try {
+      var stg = getStage();
+      if (stg) {
+        walk(stg, function (c) {
+          try {
+            if (c.__nameOffsetApplied && typeof c.__origNameY === 'number') {
+              c.y = c.__origNameY;
+              c.__nameOffsetApplied = false;
+            }
+          } catch (e) {}
+          return false;
+        });
+      }
     } catch (e) {}
   }
 
@@ -472,20 +489,7 @@
     if (window.__nameBoostLoop) { try { cancelAnimationFrame(window.__nameBoostLoop); } catch (e) {} window.__nameBoostLoop = null; }
     window.__nameBoostStop = function () {
       nickname = null;
-      try {
-        var stg = getStage();
-        if (stg) {
-          walk(stg, function (c) {
-            try {
-              if (c.__nameOffsetApplied && typeof c.__origNameY === 'number') {
-                c.y = c.__origNameY;
-                c.__nameOffsetApplied = false;
-              }
-            } catch (e) {}
-            return false;
-          });
-        }
-      } catch (e) {}
+      resetNameOffsets();
     };
   }
 
@@ -525,10 +529,20 @@
   }
 
   // 8キー: idle / idle_frame / walk / walk_frame / die / die_frame / die_idle / die_idle_frame
+  // 9キー目: Name_Height（名前の高さオフセット）
   function buildSheetsFromProfile(profile) {
     SHEETS = {};
     DIE_IDLE = null;
     if (!profile) return {};
+
+    // Name_Height を読み取り（数値、未指定ならデフォルト -105）
+    NAME_OFFSET_Y = -105;
+    if (profile.Name_Height !== undefined && profile.Name_Height !== null && profile.Name_Height !== '') {
+      var nh = parseFloat(profile.Name_Height);
+      if (!isNaN(nh)) {
+        NAME_OFFSET_Y = nh;
+      }
+    }
 
     var fileMap = {};
 
@@ -570,6 +584,9 @@
 
     stopInjectLoop();
 
+    // 既存の名前オフセットをリセット（新しい NAME_OFFSET_Y で再適用するため）
+    resetNameOffsets();
+
     var fileMap = buildSheetsFromProfile(profile);
     var keys = Object.keys(fileMap);
     if (keys.length === 0) {
@@ -599,7 +616,7 @@
   }
 
   // ===== UI 構築 =====
-  var panel = window.xmiIOL.addTab('avatar', 'Avatar');
+  var panel = window.xmiIOL.addTab('avatar', 'Avatar Visual');
   panel.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
 
   var islandProfile = makeIsland();
@@ -713,6 +730,7 @@
   // ===== クリーンアップ =====
   function destroyAll() {
     stopInjectLoop();
+    resetNameOffsets();
     if (panel) panel.innerHTML = '';
     window.__xmiIOLAvatar = null;
   }

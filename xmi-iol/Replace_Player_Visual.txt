@@ -95,11 +95,10 @@
               'bodyWin', 'deathBackLayer', 'deathFrontLayer'];
   var COLS = 10, FRAME_W = 1000, FRAME_H = 1000, FPS = 60;
   var OFFSET_Y = 210;
-  var NAME_OFFSET_Y = -105; // デフォルト値（プロファイルの Name_Height で上書き）
+  var NAME_OFFSET_Y = -105;
   var nickname = null;
   var nicknameTick = 0;
 
-  // プロファイルから構築される SHEETS
   var SHEETS = {};
   var DIE_IDLE = null;
 
@@ -147,6 +146,38 @@
             if (c.__nameOffsetApplied && typeof c.__origNameY === 'number') {
               c.y = c.__origNameY;
               c.__nameOffsetApplied = false;
+            }
+          } catch (e) {}
+          return false;
+        });
+      }
+    } catch (e) {}
+  }
+
+  // ===== スケール適用 =====
+  function applyScale(node, scale) {
+    if (!node || !node.scale) return;
+    if (typeof node.__origScaleX !== 'number') {
+      node.__origScaleX = node.scale.x;
+      node.__origScaleY = node.scale.y;
+    }
+    try {
+      node.scale.x = node.__origScaleX * scale;
+      node.scale.y = node.__origScaleY * scale;
+      node.__amiyaScaleApplied = true;
+    } catch (e) {}
+  }
+
+  function resetScales() {
+    try {
+      var stg = getStage();
+      if (stg) {
+        walk(stg, function (c) {
+          try {
+            if (c.__amiyaScaleApplied && typeof c.__origScaleX === 'number' && c.scale) {
+              c.scale.x = c.__origScaleX;
+              c.scale.y = c.__origScaleY;
+              c.__amiyaScaleApplied = false;
             }
           } catch (e) {}
           return false;
@@ -344,17 +375,26 @@
     node.__ownTextures = ownTextures;
     node.__amiyaFrame = 0;
     applyOffset(node);
+    applyScale(node, SHEETS[name].scale || 1.0);
     if (!st) {
-      st = { node: node, textures: ownTextures, frames: SHEETS[name].frames, frameIndex: 0 };
+      st = {
+        node: node,
+        textures: ownTextures,
+        frames: SHEETS[name].frames,
+        frameIndex: 0,
+        scale: SHEETS[name].scale || 1.0
+      };
     } else {
       st.node = node;
       st.textures = ownTextures;
       st.frames = SHEETS[name].frames;
       st.frameIndex = 0;
+      st.scale = SHEETS[name].scale || 1.0;
     }
     if (name === 'deathMiddleLayer' && bitmaps.dieIdle && DIE_IDLE) {
       st.idleTextures = buildOwnTextures(node, bitmaps.dieIdle, DIE_IDLE.frames);
       st.idleFrames = DIE_IDLE.frames;
+      st.idleScale = DIE_IDLE.scale || 1.0;
       st.dieStage = 'die';
     }
     return st;
@@ -370,7 +410,6 @@
     return state;
   }
 
-  // ===== メインループ =====
   function startInjectLoop(bitmaps) {
     if (avatarLoop) { try { cancelAnimationFrame(avatarLoop); } catch (e) {} avatarLoop = null; }
     if (window.__amiyaLoop) { try { cancelAnimationFrame(window.__amiyaLoop); } catch (e) {} }
@@ -450,23 +489,27 @@
         if (name === 'deathMiddleLayer' && st.idleTextures) {
           if (node.visible) {
             if (st.dieStage === 'die') {
+              applyScale(node, st.scale || 1.0);
               st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
               frameIdx = Math.floor(st.frameIndex);
               node.__amiyaFrame = frameIdx;
               tex = st.textures[frameIdx];
               if (st.frameIndex >= st.frames) { st.dieStage = 'idle'; st.frameIndex = 0; }
             } else {
+              applyScale(node, st.idleScale || 1.0);
               st.frameIndex = (st.frameIndex + dt * FPS) % st.idleFrames;
               frameIdx = Math.floor(st.frameIndex);
               node.__amiyaFrame = frameIdx;
               tex = st.idleTextures[frameIdx];
             }
           } else {
+            applyScale(node, st.scale || 1.0);
             if (st.dieStage !== 'die') { st.dieStage = 'die'; st.frameIndex = 0; }
             frameIdx = 0;
             tex = st.textures[0];
           }
         } else {
+          applyScale(node, st.scale || 1.0);
           st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
           frameIdx = Math.floor(st.frameIndex);
           node.__amiyaFrame = frameIdx;
@@ -528,14 +571,22 @@
     return (isNaN(n) || n <= 0) ? fallback : n;
   }
 
-  // 8キー: idle / idle_frame / walk / walk_frame / die / die_frame / die_idle / die_idle_frame
-  // 9キー目: Name_Height（名前の高さオフセット）
+  function parseFloatOr(val, fallback) {
+    var n = parseFloat(val);
+    return isNaN(n) ? fallback : n;
+  }
+
+  // 12キー:
+  // idle / idle_frame / idle_Scale
+  // walk / walk_frame / walk_Scale
+  // die / die_frame / die_Scale
+  // die_idle / die_idle_frame / die_idle_Scale
+  // + Name_Height
   function buildSheetsFromProfile(profile) {
     SHEETS = {};
     DIE_IDLE = null;
     if (!profile) return {};
 
-    // Name_Height を読み取り（数値、未指定ならデフォルト -105）
     NAME_OFFSET_Y = -105;
     if (profile.Name_Height !== undefined && profile.Name_Height !== null && profile.Name_Height !== '') {
       var nh = parseFloat(profile.Name_Height);
@@ -549,28 +600,32 @@
     if (profile.idle) {
       SHEETS.bodyIdle = {
         file: profile.idle,
-        frames: parseIntOr(profile.idle_frame, 45)
+        frames: parseIntOr(profile.idle_frame, 45),
+        scale: parseFloatOr(profile.idle_Scale, 1.0)
       };
       fileMap.bodyIdle = resolveUrl(profile.idle);
     }
     if (profile.walk) {
       SHEETS.bodyRunning = {
         file: profile.walk,
-        frames: parseIntOr(profile.walk_frame, 45)
+        frames: parseIntOr(profile.walk_frame, 45),
+        scale: parseFloatOr(profile.walk_Scale, 1.0)
       };
       fileMap.bodyRunning = resolveUrl(profile.walk);
     }
     if (profile.die) {
       SHEETS.deathMiddleLayer = {
         file: profile.die,
-        frames: parseIntOr(profile.die_frame, 50)
+        frames: parseIntOr(profile.die_frame, 50),
+        scale: parseFloatOr(profile.die_Scale, 1.0)
       };
       fileMap.deathMiddleLayer = resolveUrl(profile.die);
     }
     if (profile.die_idle) {
       DIE_IDLE = {
         file: profile.die_idle,
-        frames: parseIntOr(profile.die_idle_frame, 30)
+        frames: parseIntOr(profile.die_idle_frame, 30),
+        scale: parseFloatOr(profile.die_idle_Scale, 1.0)
       };
       fileMap.dieIdle = resolveUrl(profile.die_idle);
     }
@@ -583,9 +638,8 @@
     statusEl.textContent = 'スプライトを取得中...';
 
     stopInjectLoop();
-
-    // 既存の名前オフセットをリセット（新しい NAME_OFFSET_Y で再適用するため）
     resetNameOffsets();
+    resetScales();
 
     var fileMap = buildSheetsFromProfile(profile);
     var keys = Object.keys(fileMap);
@@ -731,6 +785,7 @@
   function destroyAll() {
     stopInjectLoop();
     resetNameOffsets();
+    resetScales();
     if (panel) panel.innerHTML = '';
     window.__xmiIOLAvatar = null;
   }

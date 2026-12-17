@@ -9,3 +9,9 @@ external_urls:
     memo: theme
   - url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/Replace_Player_Visual.txt
     memo: Avatar Replace
+
+avatar_profiles:
+  - title: Amiya
+    url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/avatar/amiya/amiya_01.yaml
+  - title: Another
+    url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/avatar/another/another_01.yaml

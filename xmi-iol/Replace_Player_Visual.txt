@@ -9,13 +9,7 @@
 
   var ACTIVE_KEY = '__xmiIOLAvatarActiveProfile';
   var BASE_URL = 'https://raw.githubusercontent.com/ShieldWillow/SWs-Client-js/refs/heads/main/xmi-iol/avatar/';
-
-  var PROFILES = [
-    {
-      title: 'Amiya',
-      url: 'https://shieldwillow.github.io/SWs-Client-js/xmi-iol/avatar/amiya/amiya_01.yaml'
-    }
-  ];
+  var CONFIG_URL = 'https://shieldwillow.github.io/SWs-Client-js/xmi-iol/config.yaml';
 
   var profiles = [];
   var currentAvatar = null;
@@ -585,12 +579,6 @@
     return isNaN(n) ? fallback : n;
   }
 
-  // 12キー:
-  // idle / idle_frame / idle_Scale
-  // walk / walk_frame / walk_Scale
-  // die / die_frame / die_Scale
-  // die_idle / die_idle_frame / die_idle_Scale
-  // + Name_Height
   function buildSheetsFromProfile(profile) {
     SHEETS = {};
     DIE_IDLE = null;
@@ -678,6 +666,143 @@
     });
   }
 
+  // ===== config.yaml からプロファイル一覧を取得 =====
+  function parseConfigYaml(text) {
+    var out = {};
+    var lines = String(text).split(/\r?\n/);
+    var curKey = null;
+    var curItem = null;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (/^\s*#/.test(line) || /^\s*$/.test(line)) continue;
+
+      var dash = line.match(/^(\s*)-\s+(.*?)\s*$/);
+      if (dash && curKey) {
+        var rest = dash[2];
+        var kv = rest.match(/^([A-Za-z0-9_\-]+)\s*:\s*(.*?)\s*$/);
+        if (!Array.isArray(out[curKey])) out[curKey] = [];
+        if (kv) {
+          curItem = {};
+          curItem[kv[1]] = kv[2].replace(/^["']|["']$/g, '');
+          out[curKey].push(curItem);
+        } else {
+          out[curKey].push(rest.replace(/^["']|["']$/g, ''));
+          curItem = null;
+        }
+        continue;
+      }
+
+      var top = line.match(/^([A-Za-z0-9_\-]+)\s*:\s*(.*?)\s*$/);
+      if (top) {
+        var k = top[1];
+        var v = top[2].replace(/^["']|["']$/g, '');
+        if (v === '') {
+          out[k] = [];
+          curKey = k;
+          curItem = null;
+        } else {
+          out[k] = v;
+          curKey = null;
+          curItem = null;
+        }
+        continue;
+      }
+
+      if (curItem) {
+        var kv2 = line.match(/^\s*([A-Za-z0-9_\-]+)\s*:\s*(.*?)\s*$/);
+        if (kv2) {
+          curItem[kv2[1]] = kv2[2].replace(/^["']|["']$/g, '');
+        }
+      }
+    }
+    return out;
+  }
+
+  function sleep(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  function fetchWithBackoff(url, opts, attempt) {
+    attempt = attempt || 0;
+    return fetch(url, opts).then(function (res) {
+      if (res.status === 429) {
+        var retryAfter = res.headers.get('Retry-After');
+        var base = 800;
+        var delay = retryAfter ? (parseInt(retryAfter, 10) * 1000) : (base * Math.pow(2, attempt));
+        delay = Math.min(delay, 30000);
+        return sleep(delay).then(function () {
+          return fetchWithBackoff(url, opts, attempt + 1);
+        });
+      }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res;
+    });
+  }
+
+  function loadProfilesFromConfig() {
+    return fetchWithBackoff(CONFIG_URL, { cache: 'no-store' }).then(function (res) {
+      return res.text();
+    }).then(function (text) {
+      var cfg = parseConfigYaml(text);
+      var arr = cfg.avatar_profiles || cfg.avatarProfiles || cfg.profiles;
+      if (!Array.isArray(arr) || arr.length === 0) return [];
+      return arr.map(function (x) {
+        if (typeof x === 'string') {
+          var m = x.match(/^(?:url|src|href)\s*[:：]\s*(https?:\/\/.+)$/i);
+          var u = m ? m[1] : x;
+          return { title: u, url: u };
+        }
+        if (x && typeof x === 'object') {
+          var u2 = x.url || x.src || x.href;
+          var t2 = x.title || x.name || x.memo || u2;
+          return { title: String(t2 || u2 || ''), url: String(u2 || '') };
+        }
+        return null;
+      }).filter(function (x) {
+        return x && x.url && /^https?:\/\//i.test(x.url);
+      });
+    }).catch(function (err) {
+      console.warn('[xmiIOL avatar] config.yaml load failed:', err);
+      return [];
+    });
+  }
+
+  function loadProfileYamlsSequential(items, statusEl) {
+    var results = [];
+    var index = 0;
+    var countInBatch = 0;
+
+    function next() {
+      if (index >= items.length) return Promise.resolve(results);
+      var item = items[index];
+      if (statusEl) statusEl.textContent = 'yaml を取得中 (' + (index + 1) + '/' + items.length + '): ' + item.url;
+
+      return fetchWithBackoff(item.url, { cache: 'no-store' }).then(function (res) {
+        return res.text();
+      }).then(function (text) {
+        var avatar = parseAvatarYaml(text);
+        avatar.title = item.title;
+        avatar.url = item.url;
+        results.push(avatar);
+        index++;
+        countInBatch++;
+        if (index >= items.length) return results;
+        if (countInBatch >= 4) {
+          countInBatch = 0;
+          var wait = 800 + Math.random() * 600;
+          return sleep(wait).then(next);
+        }
+        return next();
+      }).catch(function (err) {
+        console.warn('[xmiIOL avatar] yaml load failed:', item.url, err);
+        index++;
+        return next();
+      });
+    }
+
+    return next();
+  }
+
   // ===== UI 構築 =====
   var panel = window.xmiIOL.addTab('avatar', 'Avatar Visual');
   panel.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
@@ -722,6 +847,14 @@
   function loadProfileAt(idx) {
     if (idx < 0 || idx >= profiles.length) return;
     var item = profiles[idx];
+    var cached = window.__xmiIOLAvatarLoadedProfiles && window.__xmiIOLAvatarLoadedProfiles[idx];
+    if (cached) {
+      cached.title = item.title;
+      cached.url = item.url;
+      applyAvatarProfile(cached, statusEl);
+      try { localStorage.setItem(ACTIVE_KEY, item.url); } catch (e) {}
+      return;
+    }
     statusEl.textContent = 'yaml を取得中: ' + item.url;
     fetchAvatarYaml(item.url).then(function (text) {
       var avatar = parseAvatarYaml(text);
@@ -782,10 +915,16 @@
         return profiles;
       });
     }
-    profiles = PROFILES.slice();
-    refreshProfileSelect();
-    startInitial();
-    return Promise.resolve(profiles);
+    return loadProfilesFromConfig().then(function (arr) {
+      profiles = arr;
+      refreshProfileSelect();
+      if (profiles.length === 0) return profiles;
+      return loadProfileYamlsSequential(profiles, statusEl).then(function (loaded) {
+        window.__xmiIOLAvatarLoadedProfiles = loaded;
+        startInitial();
+        return profiles;
+      });
+    });
   }
 
   loadProfiles();

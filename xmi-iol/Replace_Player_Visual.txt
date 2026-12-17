@@ -347,7 +347,6 @@
     return false;
   }
 
-  // 隔離 BaseTexture を生成。失敗時は null（共有へは絶対フォールバックしない）
   function makeOwnBaseTexture(origBt, bmp) {
     var Ctor = origBt && origBt.constructor;
     if (!Ctor) {
@@ -376,7 +375,6 @@
     for (var i = 0; i < sources.length; i++) {
       var src = sources[i];
 
-      // 1) origBt のコンストラクタで直接 new
       try {
         var bt = new Ctor(src);
         attempts.push({ method: 'new Ctor(src#' + i + ')', bt: bt, ok: isIsolated(bt) });
@@ -389,7 +387,6 @@
         attempts.push({ method: 'new Ctor(src#' + i + ')', error: String(e) });
       }
 
-      // 2) PIXI.BaseTexture で直接 new
       if (window.PIXI && window.PIXI.BaseTexture) {
         try {
           var bt2 = new window.PIXI.BaseTexture(src);
@@ -404,7 +401,6 @@
       }
     }
 
-    // 失敗原因をログ
     console.error('[xmiIOL avatar] makeOwnBaseTexture failed. attempts:', attempts.map(function (a) {
       return {
         method: a.method,
@@ -418,7 +414,6 @@
     return null;
   }
 
-  // 失敗時は null（共有 BaseTexture へはフォールバックしない）
   function buildOwnTextures(node, bmp, frames) {
     if (!node || !node.textures || !node.textures[0]) {
       console.warn('[xmiIOL avatar] node.textures[0] missing');
@@ -452,13 +447,14 @@
     return arr;
   }
 
-  function neutralize(node, name) {
+  // texture setter を noop で上書きし、再定義されていたら再適用する
+  function ensureTextureHooked(node) {
     try {
-      Object.defineProperty(node, 'currentFrame', {
-        configurable: true,
-        get: function () { return this.__amiyaFrame || 0; },
-        set: function (v) {}
-      });
+      var desc = Object.getOwnPropertyDescriptor(node, 'texture');
+      if (desc && desc.set && desc.set.name === 'set' && desc.set.toString().indexOf('[native code]') === -1) {
+        // すでに上書き済み
+        return;
+      }
     } catch (e) {}
     try {
       var proto = Object.getPrototypeOf(node);
@@ -469,8 +465,7 @@
         proto = Object.getPrototypeOf(proto);
       }
       if (texDesc && texDesc.set) {
-        node.__texHooked = true;
-        node.__origTexSet = texDesc.set;
+        if (!node.__origTexSet) node.__origTexSet = texDesc.set;
         Object.defineProperty(node, 'texture', {
           configurable: true,
           get: function () { return this._texture; },
@@ -478,6 +473,17 @@
         });
       }
     } catch (e) {}
+  }
+
+  function neutralize(node, name) {
+    try {
+      Object.defineProperty(node, 'currentFrame', {
+        configurable: true,
+        get: function () { return this.__amiyaFrame || 0; },
+        set: function (v) {}
+      });
+    } catch (e) {}
+    ensureTextureHooked(node);
     try { Object.defineProperty(node, 'update', { configurable: true, value: function () {} }); } catch (e) {}
     try { Object.defineProperty(node, 'play', { configurable: true, value: function () { return this; } }); } catch (e) {}
     try { Object.defineProperty(node, 'stop', { configurable: true, value: function () { return this; } }); } catch (e) {}
@@ -542,6 +548,10 @@
     var ownTextures = buildOwnTextures(node, bitmaps[name], SHEETS[name].frames);
     if (!ownTextures) return null;
 
+    // textures 配列自体も注入テクスチャ配列に差し替え（ゲーム側が参照するため）
+    try { node.__origTextures = node.textures; } catch (e) {}
+    try { node.textures = ownTextures; } catch (e) {}
+
     neutralize(node, name);
     node.__ownTextures = ownTextures;
     node.__amiyaFrame = 0;
@@ -603,6 +613,9 @@
       var name = entry.name;
       var node = entry.node;
       var ownTextures = entry.textures;
+
+      try { node.__origTextures = node.textures; } catch (e) {}
+      try { node.textures = ownTextures; } catch (e) {}
 
       neutralize(node, name);
       node.__ownTextures = ownTextures;
@@ -706,6 +719,15 @@
         if (!node) continue;
         if (node._destroyed || !node.transform || !node.parent) continue;
         if (window.__player && !isInContainer(node, window.__player)) continue;
+
+        // 毎フレーム texture hook を再確認（ゲーム側の再定義対策）
+        ensureTextureHooked(node);
+        // textures 配列が元に戻されていたら再差し替え
+        if (node.textures !== st.textures) {
+          try { node.__origTextures = node.textures; } catch (e) {}
+          try { node.textures = st.textures; } catch (e) {}
+        }
+
         applyOffset(node);
 
         var tex;

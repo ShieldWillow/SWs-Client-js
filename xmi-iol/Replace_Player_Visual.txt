@@ -16,7 +16,7 @@
   var injectState = null;
   var avatarLoop = null;
 
-  // ===== WSフック：メイン提供の一元通知に乗る =====
+  // ===== WSフック =====
   var myPlayerName = null;
   var wsHooked = false;
   var wsHandler = null;
@@ -57,7 +57,7 @@
     if (wsHooked) return true;
     var reg = getWsRegistry();
     if (!reg) {
-      console.warn('[xmiIOL avatar] WS registry not found (xmiIOL.ws / __xmiIOL_WS). playerName はDOMフォールバックのみになります');
+      console.warn('[xmiIOL avatar] WS registry not found');
       return false;
     }
     wsHooked = true;
@@ -66,7 +66,6 @@
       var name = extractPlayerName(data);
       if (name && name !== myPlayerName) {
         myPlayerName = name;
-        console.log('[xmiIOL avatar] myPlayerName =', name);
         try { updatePlayerNameDisplay(); } catch (e) {}
       }
     };
@@ -115,7 +114,7 @@
     return null;
   }
 
-  // ===== デザイン用ヘルパー =====
+  // ===== UI ヘルパー =====
   function makeIsland() {
     var d = document.createElement('div');
     d.style.cssText = [
@@ -158,7 +157,7 @@
     return d;
   }
 
-  // ===== キャラクター注入エンジン =====
+  // ===== 注入エンジン =====
   function getApp() { return window.__PIXI_APP__; }
   function getStage() { var a = getApp(); return a && a.stage ? a.stage : null; }
 
@@ -279,13 +278,14 @@
     });
   }
 
+  // renderable=false で隠す（ゲームの visible 判定に干渉しない）
   function hideNodes(pp) {
     HIDE.forEach(function (name) {
       var n = find(pp, name);
       if (!n) return;
       if (n.__amiyaHidden) return;
       try {
-        Object.defineProperty(n, 'visible', {
+        Object.defineProperty(n, 'renderable', {
           configurable: true,
           get: function () { return false; },
           set: function (v) {}
@@ -324,7 +324,6 @@
     } catch (e) { return false; }
   }
 
-  // ===== 共有 BaseTexture を破壊しない専用 BaseTexture 生成（強化版） =====
   function getCanvasFromBitmap(bmp) {
     if (!bmp) return null;
     if (canvasCache && canvasCache.has(bmp)) return canvasCache.get(bmp);
@@ -338,25 +337,34 @@
     } catch (e) { return null; }
   }
 
+  function isInBaseTextureCache(bt) {
+    try {
+      if (!window.PIXI || !window.PIXI.utils || !window.PIXI.utils.BaseTextureCache) return false;
+      var cache = window.PIXI.utils.BaseTextureCache;
+      for (var k in cache) {
+        if (cache.hasOwnProperty(k) && cache[k] === bt) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  // .from() を一切使わず、new BaseTexture() のみで隔離生成（キャッシュ汚染なし）
   function makeOwnBaseTexture(origBt, bmp) {
     var Ctor = origBt && origBt.constructor;
     if (!Ctor) return null;
 
     function isIsolated(candidate) {
       if (!candidate || candidate === origBt) return false;
-      // v5+ : resource
       if (candidate.resource && origBt.resource) {
-        return candidate.resource !== origBt.resource;
+        if (candidate.resource === origBt.resource) return false;
+      } else if (candidate.source !== undefined && origBt.source !== undefined) {
+        if (candidate.source === origBt.source) return false;
       }
-      // v4 : source
-      if (candidate.source !== undefined && origBt.source !== undefined) {
-        return candidate.source !== origBt.source;
-      }
-      // フォールバック: 別インスタンスなら隔離とみなす
+      // キャッシュに載っていたら拒否（共有リスク）
+      if (isInBaseTextureCache(candidate)) return false;
       return true;
     }
 
-    // ImageBitmap → Canvas（互換性向上）
     var sources = [];
     var cs = getCanvasFromBitmap(bmp);
     if (cs) sources.push(cs);
@@ -365,7 +373,7 @@
     for (var i = 0; i < sources.length; i++) {
       var src = sources[i];
 
-      // 1) 直接 new（キャッシュ汚染なし）
+      // 1) origBt のコンストラクタで直接 new（キャッシュ完全不使用）
       try {
         var bt = new Ctor(src);
         if (isIsolated(bt)) {
@@ -375,10 +383,10 @@
         }
       } catch (e) {}
 
-      // 2) Ctor.from
-      if (typeof Ctor.from === 'function') {
+      // 2) PIXI.BaseTexture で直接 new（キャッシュ不使用）
+      if (window.PIXI && window.PIXI.BaseTexture) {
         try {
-          var bt2 = Ctor.from(src);
+          var bt2 = new window.PIXI.BaseTexture(src);
           if (isIsolated(bt2)) {
             try { if (typeof bt2.update === 'function') bt2.update(); } catch (e) {}
             return bt2;
@@ -386,34 +394,16 @@
         } catch (e) {}
       }
 
-      // 3) PIXI グローバル
-      if (window.PIXI && window.PIXI.BaseTexture) {
-        try {
-          var bt3 = new window.PIXI.BaseTexture(src);
-          if (isIsolated(bt3)) {
-            try { if (typeof bt3.update === 'function') bt3.update(); } catch (e) {}
-            return bt3;
-          }
-        } catch (e) {}
-        if (typeof window.PIXI.BaseTexture.from === 'function') {
-          try {
-            var bt4 = window.PIXI.BaseTexture.from(src);
-            if (isIsolated(bt4)) {
-              try { if (typeof bt4.update === 'function') bt4.update(); } catch (e) {}
-              return bt4;
-            }
-          } catch (e) {}
-        }
-      }
+      // ※ BaseTexture.from(src) は絶対に使わない（キャッシュ汚染の原因）
     }
 
     return null;
   }
 
-  // 失敗時は null を返す（共有 BaseTexture へは絶対にフォールバックしない）
+  // 失敗時は null（共有 BaseTexture へはフォールバックしない）
   function buildOwnTextures(node, bmp, frames) {
     if (!node || !node.textures || !node.textures[0]) {
-      console.warn('[xmiIOL avatar] node.textures[0] missing; cannot build textures');
+      console.warn('[xmiIOL avatar] node.textures[0] missing');
       return null;
     }
     var template = node.textures[0];
@@ -425,7 +415,7 @@
 
     var bt = makeOwnBaseTexture(origBt, bmp);
     if (!bt) {
-      console.error('[xmiIOL avatar] Failed to create isolated BaseTexture. Injection aborted to protect other players.');
+      console.error('[xmiIOL avatar] Failed to create isolated BaseTexture. Injection aborted.');
       return null;
     }
 
@@ -471,25 +461,7 @@
         });
       }
     } catch (e) {}
-    if (name === 'bodyIdle') {
-      try {
-        Object.defineProperty(node, 'visible', {
-          configurable: true,
-          get: function () {
-            try {
-              var pp = window.__player;
-              if (!pp) return true;
-              var br = find(pp, 'bodyRunning');
-              var dm = find(pp, 'deathMiddleLayer');
-              if (br && br.visible) return false;
-              if (dm && dm.visible) return false;
-              return true;
-            } catch (e) { return true; }
-          },
-          set: function (v) {}
-        });
-      } catch (e) {}
-    }
+    // bodyIdle の visible getter は付けない（ゲーム側の判定に干渉するため）
     try { Object.defineProperty(node, 'update', { configurable: true, value: function () {} }); } catch (e) {}
     try { Object.defineProperty(node, 'play', { configurable: true, value: function () { return this; } }); } catch (e) {}
     try { Object.defineProperty(node, 'stop', { configurable: true, value: function () { return this; } }); } catch (e) {}
@@ -546,13 +518,11 @@
     } catch (e) {}
   }
 
-  // 単一パーツ用：失敗時は null（ノードを変更しない）
   function injectNode(pp, name, st, bitmaps) {
     var node = find(pp, name);
     if (!node) return null;
     if (!bitmaps[name]) return null;
 
-    // 先にテクスチャ構築（失敗時は元のまま）
     var ownTextures = buildOwnTextures(node, bitmaps[name], SHEETS[name].frames);
     if (!ownTextures) return null;
 
@@ -589,7 +559,6 @@
     return st;
   }
 
-  // 全パーツ事前ビルド → 全て成功した場合のみ hideNodes して注入
   function injectAll(pp, bitmaps) {
     var state = { alive: true, nodes: {}, bitmaps: bitmaps };
 
@@ -600,7 +569,7 @@
       if (!node.textures || !node.textures[0]) continue;
       var textures = buildOwnTextures(node, bitmaps[name], SHEETS[name].frames);
       if (!textures) {
-        console.error('[xmiIOL avatar] Pre-build failed for ' + name + '. Aborting injection (originals kept).');
+        console.error('[xmiIOL avatar] Pre-build failed for ' + name + '. Aborting.');
         return state;
       }
       prebuilt.push({ name: name, node: node, textures: textures });
@@ -720,7 +689,6 @@
         var node = st.node;
         if (!node) continue;
         if (node._destroyed || !node.transform || !node.parent) continue;
-        // 他キャラへプール移動していないかチェック
         if (window.__player && !isInContainer(node, window.__player)) continue;
         applyOffset(node);
 
@@ -770,10 +738,6 @@
 
         var newState = injectAll(p, bitmaps);
         if (Object.keys(newState.nodes).length === 0) {
-          // 注入失敗（隔離 BaseTexture が作れない等）→ 2 秒後に再試行
-          if (window.xmiIOL && typeof window.xmiIOL.log === 'function') {
-            try { window.xmiIOL.log('[avatar] injection failed; retrying in 2s'); } catch (e) {}
-          }
           setTimeout(function () {
             avatarLoop = requestAnimationFrame(tryStart);
           }, 2000);
@@ -853,9 +817,7 @@
     NAME_OFFSET_Y = -105;
     if (profile.Name_Height !== undefined && profile.Name_Height !== null && profile.Name_Height !== '') {
       var nh = parseFloat(profile.Name_Height);
-      if (!isNaN(nh)) {
-        NAME_OFFSET_Y = nh;
-      }
+      if (!isNaN(nh)) NAME_OFFSET_Y = nh;
     }
 
     var fileMap = {};
@@ -932,7 +894,7 @@
     });
   }
 
-  // ===== config.yaml からプロファイル一覧を取得 =====
+  // ===== config.yaml =====
   function parseConfigYaml(text) {
     var out = {};
     var lines = String(text).split(/\r?\n/);
@@ -1069,7 +1031,7 @@
     return next();
   }
 
-  // ===== UI 構築 =====
+  // ===== UI =====
   var panel = window.xmiIOL.addTab('avatar', 'Avatar Visual');
   panel.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
 

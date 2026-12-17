@@ -312,15 +312,67 @@
     } catch (e) { return false; }
   }
 
+  // ===== 共有 BaseTexture を破壊しないための専用 BaseTexture 生成 =====
+  function makeOwnBaseTexture(origBt, bmp) {
+    var Ctor = origBt && origBt.constructor;
+    if (!Ctor) return null;
+
+    // 1) コンストラクタの from() を使う
+    if (typeof Ctor.from === 'function') {
+      try {
+        var bt = Ctor.from(bmp);
+        if (bt && bt.resource && bt.resource !== origBt.resource) return bt;
+      } catch (e) {}
+    }
+    // 2) PIXI.BaseTexture.from()
+    if (window.PIXI && window.PIXI.BaseTexture &&
+        typeof window.PIXI.BaseTexture.from === 'function') {
+      try {
+        var bt2 = window.PIXI.BaseTexture.from(bmp);
+        if (bt2 && bt2.resource && bt2.resource !== origBt.resource) return bt2;
+      } catch (e) {}
+    }
+    // 3) 直接 new
+    try {
+      var bt3 = new Ctor(bmp);
+      if (bt3 && bt3.resource && bt3.resource !== origBt.resource) return bt3;
+    } catch (e) {}
+    // 4) canvas 経由
+    try {
+      var c = document.createElement('canvas');
+      c.width = bmp.width;
+      c.height = bmp.height;
+      c.getContext('2d').drawImage(bmp, 0, 0);
+      if (typeof Ctor.from === 'function') {
+        var bt4 = Ctor.from(c);
+        if (bt4 && bt4.resource && bt4.resource !== origBt.resource) return bt4;
+      }
+      try {
+        var bt5 = new Ctor(c);
+        if (bt5 && bt5.resource && bt5.resource !== origBt.resource) return bt5;
+      } catch (e) {}
+    } catch (e) {}
+
+    return null;
+  }
+
   function buildOwnTextures(node, bmp, frames) {
     var template = node.textures[0];
-    var bt = template.baseTexture;
-    try { bt.resource.source = bmp; } catch (e) {}
-    try { bt.resource._width = bmp.width; } catch (e) {}
-    try { bt.resource._height = bmp.height; } catch (e) {}
-    try { bt.width = bmp.width; } catch (e) {}
-    try { bt.height = bmp.height; } catch (e) {}
-    try { bt.update(); } catch (e) {}
+    var origBt = template.baseTexture;
+
+    var bt = makeOwnBaseTexture(origBt, bmp);
+    if (!bt) {
+      // 最後の手段：共有を書き換える（他人に波及するので警告）
+      console.warn('[xmiIOL avatar] failed to create own BaseTexture; falling back to shared (others may flicker)');
+      bt = origBt;
+      try { bt.resource.source = bmp; } catch (e) {}
+      try { bt.resource._width = bmp.width; } catch (e) {}
+      try { bt.resource._height = bmp.height; } catch (e) {}
+      try { bt.width = bmp.width; } catch (e) {}
+      try { bt.height = bmp.height; } catch (e) {}
+      try { bt.update(); } catch (e) {}
+    }
+
     var arr = [];
     var RectCtor = template.frame.constructor;
     for (var i = 0; i < frames; i++) {

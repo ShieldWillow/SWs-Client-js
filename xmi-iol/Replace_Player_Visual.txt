@@ -92,7 +92,6 @@
 
   function getMyPlayerName() {
     if (myPlayerName) return myPlayerName;
-    // フォールバック：DOMから取得（WS未提供・WS到着前）
     try {
       var el = document.querySelector('[data-functional-selector="nickname"]');
       if (el) {
@@ -183,6 +182,17 @@
     try { return !!(node && node.transform && node.parent && !node._destroyed); }
     catch (e) { return false; }
   }
+  function isInContainer(node, container) {
+    if (!node || !container) return false;
+    var p = node;
+    var depth = 0;
+    while (p && depth < 100) {
+      if (p === container) return true;
+      p = p.parent;
+      depth++;
+    }
+    return false;
+  }
   function readyForInject(pp) { return !!find(pp, 'bodyIdle'); }
 
   var HIDE = ['head', 'headHelmet', 'headAvatar', 'handsRunning', 'handsWin', 'dust',
@@ -196,8 +206,10 @@
   var SHEETS = {};
   var DIE_IDLE = null;
 
+  var canvasCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
+
   function applyNameOffset(node) {
-    var nm = getMyPlayerName();   // WS由来（フォールバックでDOM）
+    var nm = getMyPlayerName();
     if (!nm) return;
     try {
       if (node.text === undefined) return;
@@ -312,65 +324,109 @@
     } catch (e) { return false; }
   }
 
-  // ===== 共有 BaseTexture を破壊しないための専用 BaseTexture 生成 =====
-  function makeOwnBaseTexture(origBt, bmp) {
-    var Ctor = origBt && origBt.constructor;
-    if (!Ctor) return null;
-
-    // 1) コンストラクタの from() を使う
-    if (typeof Ctor.from === 'function') {
-      try {
-        var bt = Ctor.from(bmp);
-        if (bt && bt.resource && bt.resource !== origBt.resource) return bt;
-      } catch (e) {}
-    }
-    // 2) PIXI.BaseTexture.from()
-    if (window.PIXI && window.PIXI.BaseTexture &&
-        typeof window.PIXI.BaseTexture.from === 'function') {
-      try {
-        var bt2 = window.PIXI.BaseTexture.from(bmp);
-        if (bt2 && bt2.resource && bt2.resource !== origBt.resource) return bt2;
-      } catch (e) {}
-    }
-    // 3) 直接 new
-    try {
-      var bt3 = new Ctor(bmp);
-      if (bt3 && bt3.resource && bt3.resource !== origBt.resource) return bt3;
-    } catch (e) {}
-    // 4) canvas 経由
+  // ===== 共有 BaseTexture を破壊しない専用 BaseTexture 生成（強化版） =====
+  function getCanvasFromBitmap(bmp) {
+    if (!bmp) return null;
+    if (canvasCache && canvasCache.has(bmp)) return canvasCache.get(bmp);
     try {
       var c = document.createElement('canvas');
       c.width = bmp.width;
       c.height = bmp.height;
       c.getContext('2d').drawImage(bmp, 0, 0);
-      if (typeof Ctor.from === 'function') {
-        var bt4 = Ctor.from(c);
-        if (bt4 && bt4.resource && bt4.resource !== origBt.resource) return bt4;
+      if (canvasCache) canvasCache.set(bmp, c);
+      return c;
+    } catch (e) { return null; }
+  }
+
+  function makeOwnBaseTexture(origBt, bmp) {
+    var Ctor = origBt && origBt.constructor;
+    if (!Ctor) return null;
+
+    function isIsolated(candidate) {
+      if (!candidate || candidate === origBt) return false;
+      // v5+ : resource
+      if (candidate.resource && origBt.resource) {
+        return candidate.resource !== origBt.resource;
       }
+      // v4 : source
+      if (candidate.source !== undefined && origBt.source !== undefined) {
+        return candidate.source !== origBt.source;
+      }
+      // フォールバック: 別インスタンスなら隔離とみなす
+      return true;
+    }
+
+    // ImageBitmap → Canvas（互換性向上）
+    var sources = [];
+    var cs = getCanvasFromBitmap(bmp);
+    if (cs) sources.push(cs);
+    sources.push(bmp);
+
+    for (var i = 0; i < sources.length; i++) {
+      var src = sources[i];
+
+      // 1) 直接 new（キャッシュ汚染なし）
       try {
-        var bt5 = new Ctor(c);
-        if (bt5 && bt5.resource && bt5.resource !== origBt.resource) return bt5;
+        var bt = new Ctor(src);
+        if (isIsolated(bt)) {
+          try { if (typeof bt.update === 'function') bt.update(); } catch (e) {}
+          try { bt.dirty = true; } catch (e) {}
+          return bt;
+        }
       } catch (e) {}
-    } catch (e) {}
+
+      // 2) Ctor.from
+      if (typeof Ctor.from === 'function') {
+        try {
+          var bt2 = Ctor.from(src);
+          if (isIsolated(bt2)) {
+            try { if (typeof bt2.update === 'function') bt2.update(); } catch (e) {}
+            return bt2;
+          }
+        } catch (e) {}
+      }
+
+      // 3) PIXI グローバル
+      if (window.PIXI && window.PIXI.BaseTexture) {
+        try {
+          var bt3 = new window.PIXI.BaseTexture(src);
+          if (isIsolated(bt3)) {
+            try { if (typeof bt3.update === 'function') bt3.update(); } catch (e) {}
+            return bt3;
+          }
+        } catch (e) {}
+        if (typeof window.PIXI.BaseTexture.from === 'function') {
+          try {
+            var bt4 = window.PIXI.BaseTexture.from(src);
+            if (isIsolated(bt4)) {
+              try { if (typeof bt4.update === 'function') bt4.update(); } catch (e) {}
+              return bt4;
+            }
+          } catch (e) {}
+        }
+      }
+    }
 
     return null;
   }
 
+  // 失敗時は null を返す（共有 BaseTexture へは絶対にフォールバックしない）
   function buildOwnTextures(node, bmp, frames) {
+    if (!node || !node.textures || !node.textures[0]) {
+      console.warn('[xmiIOL avatar] node.textures[0] missing; cannot build textures');
+      return null;
+    }
     var template = node.textures[0];
     var origBt = template.baseTexture;
+    if (!origBt) {
+      console.warn('[xmiIOL avatar] template.baseTexture missing');
+      return null;
+    }
 
     var bt = makeOwnBaseTexture(origBt, bmp);
     if (!bt) {
-      // 最後の手段：共有を書き換える（他人に波及するので警告）
-      console.warn('[xmiIOL avatar] failed to create own BaseTexture; falling back to shared (others may flicker)');
-      bt = origBt;
-      try { bt.resource.source = bmp; } catch (e) {}
-      try { bt.resource._width = bmp.width; } catch (e) {}
-      try { bt.resource._height = bmp.height; } catch (e) {}
-      try { bt.width = bmp.width; } catch (e) {}
-      try { bt.height = bmp.height; } catch (e) {}
-      try { bt.update(); } catch (e) {}
+      console.error('[xmiIOL avatar] Failed to create isolated BaseTexture. Injection aborted to protect other players.');
+      return null;
     }
 
     var arr = [];
@@ -490,16 +546,22 @@
     } catch (e) {}
   }
 
+  // 単一パーツ用：失敗時は null（ノードを変更しない）
   function injectNode(pp, name, st, bitmaps) {
     var node = find(pp, name);
     if (!node) return null;
     if (!bitmaps[name]) return null;
-    neutralize(node, name);
+
+    // 先にテクスチャ構築（失敗時は元のまま）
     var ownTextures = buildOwnTextures(node, bitmaps[name], SHEETS[name].frames);
+    if (!ownTextures) return null;
+
+    neutralize(node, name);
     node.__ownTextures = ownTextures;
     node.__amiyaFrame = 0;
     applyOffset(node);
     applyScale(node, SHEETS[name].scale || 1.0);
+
     if (!st) {
       st = {
         node: node,
@@ -516,25 +578,77 @@
       st.scale = SHEETS[name].scale || 1.0;
     }
     if (name === 'deathMiddleLayer' && bitmaps.dieIdle && DIE_IDLE) {
-      st.idleTextures = buildOwnTextures(node, bitmaps.dieIdle, DIE_IDLE.frames);
-      st.idleFrames = DIE_IDLE.frames;
-      st.idleScale = DIE_IDLE.scale || 1.0;
-      st.dieStage = 'die';
+      var idleTextures = buildOwnTextures(node, bitmaps.dieIdle, DIE_IDLE.frames);
+      if (idleTextures) {
+        st.idleTextures = idleTextures;
+        st.idleFrames = DIE_IDLE.frames;
+        st.idleScale = DIE_IDLE.scale || 1.0;
+        st.dieStage = 'die';
+      }
     }
     return st;
   }
 
+  // 全パーツ事前ビルド → 全て成功した場合のみ hideNodes して注入
   function injectAll(pp, bitmaps) {
-    hideNodes(pp);
     var state = { alive: true, nodes: {}, bitmaps: bitmaps };
+
+    var prebuilt = [];
     for (var name in SHEETS) {
-      var st = injectNode(pp, name, null, bitmaps);
-      if (st) state.nodes[name] = st;
+      var node = find(pp, name);
+      if (!node || !bitmaps[name]) continue;
+      if (!node.textures || !node.textures[0]) continue;
+      var textures = buildOwnTextures(node, bitmaps[name], SHEETS[name].frames);
+      if (!textures) {
+        console.error('[xmiIOL avatar] Pre-build failed for ' + name + '. Aborting injection (originals kept).');
+        return state;
+      }
+      prebuilt.push({ name: name, node: node, textures: textures });
     }
+
+    if (prebuilt.length === 0) {
+      console.warn('[xmiIOL avatar] No injectable parts found.');
+      return state;
+    }
+
+    hideNodes(pp);
+
+    for (var i = 0; i < prebuilt.length; i++) {
+      var entry = prebuilt[i];
+      var name = entry.name;
+      var node = entry.node;
+      var ownTextures = entry.textures;
+
+      neutralize(node, name);
+      node.__ownTextures = ownTextures;
+      node.__amiyaFrame = 0;
+      applyOffset(node);
+      applyScale(node, SHEETS[name].scale || 1.0);
+
+      var st = {
+        node: node,
+        textures: ownTextures,
+        frames: SHEETS[name].frames,
+        frameIndex: 0,
+        scale: SHEETS[name].scale || 1.0
+      };
+
+      if (name === 'deathMiddleLayer' && bitmaps.dieIdle && DIE_IDLE) {
+        var idleTextures = buildOwnTextures(node, bitmaps.dieIdle, DIE_IDLE.frames);
+        if (idleTextures) {
+          st.idleTextures = idleTextures;
+          st.idleFrames = DIE_IDLE.frames;
+          st.idleScale = DIE_IDLE.scale || 1.0;
+          st.dieStage = 'die';
+        }
+      }
+
+      state.nodes[name] = st;
+    }
+
     return state;
   }
 
-  // ===== 自分のキャラクター特定 =====
   function findMyCharacter(stage) {
     var name = getMyPlayerName();
     if (!name || !stage) return null;
@@ -556,10 +670,13 @@
         var foundP = findMyCharacter(stage);
         if (foundP && foundP !== window.__player) {
           if (readyForInject(foundP)) {
-            window.__player = foundP;
-            injectState.alive = false;
-            injectState = injectAll(foundP, bitmaps);
-            window.__amiyaInject = injectState;
+            var newState = injectAll(foundP, bitmaps);
+            if (Object.keys(newState.nodes).length > 0) {
+              window.__player = foundP;
+              injectState.alive = false;
+              injectState = newState;
+              window.__amiyaInject = injectState;
+            }
             lastT = now;
             avatarLoop = requestAnimationFrame(loop);
             return;
@@ -569,7 +686,7 @@
           hideNodes(foundP);
           for (var name in SHEETS) {
             var st = injectState.nodes[name];
-            if (!st || !isAlive(st.node)) {
+            if (!st || !isAlive(st.node) || !isInContainer(st.node, foundP)) {
               var newSt = injectNode(foundP, name, st || null, bitmaps);
               if (newSt) injectState.nodes[name] = newSt;
             }
@@ -581,7 +698,7 @@
       if (nicknameTick >= 60) {
         nicknameTick = 0;
         try {
-          var nn = getMyPlayerName();   // WS由来
+          var nn = getMyPlayerName();
           if (nn !== nickname) {
             nickname = nn;
             if (nickname) updatePlayerNameDisplay();
@@ -603,6 +720,8 @@
         var node = st.node;
         if (!node) continue;
         if (node._destroyed || !node.transform || !node.parent) continue;
+        // 他キャラへプール移動していないかチェック
+        if (window.__player && !isInContainer(node, window.__player)) continue;
         applyOffset(node);
 
         var tex;
@@ -648,10 +767,23 @@
         if (!getMyPlayerName()) { avatarLoop = requestAnimationFrame(tryStart); return; }
         var p = findMyCharacter(stage0);
         if (!p || !readyForInject(p)) { avatarLoop = requestAnimationFrame(tryStart); return; }
+
+        var newState = injectAll(p, bitmaps);
+        if (Object.keys(newState.nodes).length === 0) {
+          // 注入失敗（隔離 BaseTexture が作れない等）→ 2 秒後に再試行
+          if (window.xmiIOL && typeof window.xmiIOL.log === 'function') {
+            try { window.xmiIOL.log('[avatar] injection failed; retrying in 2s'); } catch (e) {}
+          }
+          setTimeout(function () {
+            avatarLoop = requestAnimationFrame(tryStart);
+          }, 2000);
+          return;
+        }
+
         window.__player = p;
-        injectState = injectAll(p, bitmaps);
+        injectState = newState;
         window.__amiyaInject = injectState;
-        nickname = getMyPlayerName();   // WS由来
+        nickname = getMyPlayerName();
         updatePlayerNameDisplay();
         lastT = performance.now();
         avatarLoop = requestAnimationFrame(loop);

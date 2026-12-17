@@ -1,1 +1,9 @@
-
+external_urls:
+  - url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/Auto_ANS.txt
+    memo: kALoot Auto ANS
+  - url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/RR_Booster.txt
+    memo: RR Booster
+  - url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/Robbery_Tile.txt
+    memo: Robbery Tile
+  - url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/theme.txt
+    memo: theme

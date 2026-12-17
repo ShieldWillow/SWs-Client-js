@@ -13,8 +13,8 @@ external_urls:
 theme_profiles:
   - title: Arknights 01
     url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/theme/Arknights_01.yaml
-  - title: Another
-    url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/theme/Another.yaml
+  - title: Bocchi The Rock 01
+    url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/theme/Bocchi_The_Rock_01.yaml
 
 avatar_profiles:
   - title: Amiya

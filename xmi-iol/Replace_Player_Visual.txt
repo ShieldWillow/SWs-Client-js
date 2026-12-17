@@ -418,18 +418,8 @@
     if (window.__amiyaAutoReinject) { try { clearInterval(window.__amiyaAutoReinject); } catch (e) {} window.__amiyaAutoReinject = null; }
     if (window.__nameBoostLoop) { try { cancelAnimationFrame(window.__nameBoostLoop); } catch (e) {} window.__nameBoostLoop = null; }
 
-    var stage0 = getStage();
-    if (!stage0) return;
-    var p = walk(stage0, function (c) { return c.name === 'character_gew' && !c._destroyed; });
-    if (!p) p = walk(stage0, function (c) { return /^character_/.test(c.name || '') && !c._destroyed; });
-    if (!p) return;
-    window.__player = p;
-
-    injectState = injectAll(p, bitmaps);
-    window.__amiyaInject = injectState;
-    nickname = getNickname();
-
     var lastT = performance.now();
+
     function loop(now) {
       if (!injectState || !injectState.alive) return;
       try {
@@ -519,7 +509,26 @@
       }
       avatarLoop = requestAnimationFrame(loop);
     }
-    avatarLoop = requestAnimationFrame(loop);
+
+    function tryStart() {
+      try {
+        var stage0 = getStage();
+        if (!stage0) { avatarLoop = requestAnimationFrame(tryStart); return; }
+        var p = walk(stage0, function (c) { return c.name === 'character_gew' && !c._destroyed; });
+        if (!p) p = walk(stage0, function (c) { return /^character_/.test(c.name || '') && !c._destroyed; });
+        if (!p || !readyForInject(p)) { avatarLoop = requestAnimationFrame(tryStart); return; }
+        window.__player = p;
+        injectState = injectAll(p, bitmaps);
+        window.__amiyaInject = injectState;
+        nickname = getNickname();
+        lastT = performance.now();
+        avatarLoop = requestAnimationFrame(loop);
+      } catch (e) {
+        avatarLoop = requestAnimationFrame(tryStart);
+      }
+    }
+
+    avatarLoop = requestAnimationFrame(tryStart);
   }
 
   function stopInjectLoop() {

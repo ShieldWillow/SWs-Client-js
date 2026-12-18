@@ -276,6 +276,69 @@
     } catch (e) {}
   }
 
+  // ===== HIDE ノードの currentFrame クラッシュ対策 =====
+  // ゲームは隠したノードにも currentFrame をセットするため、
+  // out-of-range でクラッシュしないようにクランプする
+  function clampCurrentFrame(node) {
+    if (!node) return;
+    try {
+      var curDesc = Object.getOwnPropertyDescriptor(node, 'currentFrame');
+      if (curDesc && curDesc.set && curDesc.set.__amiyaClamped) return;
+
+      var proto = Object.getPrototypeOf(node);
+      var desc = null;
+      while (proto) {
+        var d = Object.getOwnPropertyDescriptor(proto, 'currentFrame');
+        if (d && typeof d.set === 'function' && typeof d.get === 'function') {
+          desc = d;
+          break;
+        }
+        proto = Object.getPrototypeOf(proto);
+      }
+      if (!desc) return;
+
+      var clampedSetter = function (v) {
+        var total = this.totalFrames || 0;
+        if (total <= 0) {
+          try { desc.set.call(this, 0); } catch (e) {}
+          return;
+        }
+        if (typeof v !== 'number' || isNaN(v)) v = 0;
+        if (v < 0) v = 0;
+        if (v >= total) v = total - 1;
+        try { desc.set.call(this, v); } catch (e) {}
+      };
+      clampedSetter.__amiyaClamped = true;
+
+      Object.defineProperty(node, 'currentFrame', {
+        configurable: true,
+        get: desc.get,
+        set: clampedSetter
+      });
+    } catch (e) {}
+  }
+
+  function hideNodes(pp) {
+    HIDE.forEach(function (name) {
+      var n = find(pp, name);
+      if (!n) return;
+
+      if (!n.__amiyaHidden) {
+        try {
+          Object.defineProperty(n, 'renderable', {
+            configurable: true,
+            get: function () { return false; },
+            set: function (v) {}
+          });
+          n.__amiyaHidden = true;
+        } catch (e) {}
+      }
+
+      // 毎回クランプを適用（既にクランプ済みなら内部でスキップ）
+      clampCurrentFrame(n);
+    });
+  }
+
   // ===== KTX2 判定/ロード =====
   function isKtx2Url(url) {
     if (!url) return false;
@@ -356,7 +419,6 @@
                 } else if (res && res.textures && res.textures[0]) {
                   resolve(validateKtx2BaseTexture(res.textures[0].baseTexture));
                 } else if (res && res.data) {
-                  // 稀に生データのみ
                   reject(new Error('Loader が texture を返しませんでした'));
                 } else {
                   reject(new Error('Loader が該当 URL を解決できませんでした'));
@@ -465,22 +527,6 @@
     }
     return loadBitmap(url).then(function (bmp) {
       return { type: 'bitmap', data: bmp };
-    });
-  }
-
-  function hideNodes(pp) {
-    HIDE.forEach(function (name) {
-      var n = find(pp, name);
-      if (!n) return;
-      if (n.__amiyaHidden) return;
-      try {
-        Object.defineProperty(n, 'renderable', {
-          configurable: true,
-          get: function () { return false; },
-          set: function (v) {}
-        });
-        n.__amiyaHidden = true;
-      } catch (e) {}
     });
   }
 
@@ -627,7 +673,6 @@
         console.warn('[xmiIOL avatar] buildOwnTextures: empty baseTexture source');
         return null;
       }
-      // 念のため検証
       if (bt.width !== SHEET_W || bt.height !== SHEET_H) {
         console.error('[xmiIOL avatar] KTX2 BaseTexture サイズ不一致: ' +
                       bt.width + 'x' + bt.height + ' (期待: ' + SHEET_W + 'x' + SHEET_H + ')');

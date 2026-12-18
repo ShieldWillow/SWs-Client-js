@@ -247,61 +247,17 @@
     } catch (e) {}
   }
 
-  // ===== scale フック =====
-  function hookScale(node, scaleMul) {
+  // ===== scale 適用（2つ目のファイルと同じシンプル方式） =====
+  function applyScale(node, scale) {
     if (!node || !node.scale) return;
-    if (node.__amiyaScaleHooked) {
-      node.__amiyaScaleMul = scaleMul;
-      try {
-        var orig = node.__amiyaScaleOrig;
-        if (orig) {
-          orig.x = node.__amiyaScaleBaseX * scaleMul;
-          orig.y = node.__amiyaScaleBaseY * scaleMul;
-        }
-      } catch (e) {}
-      return;
+    if (typeof node.__origScaleX !== 'number') {
+      node.__origScaleX = node.scale.x;
+      node.__origScaleY = node.scale.y;
     }
     try {
-      var origScale = node.scale;
-      var baseX = origScale.x;
-      var baseY = origScale.y;
-
-      var proxy = {
-        get x() { return origScale.x; },
-        set x(v) {
-          try { origScale.x = baseX * node.__amiyaScaleMul; } catch (e) {}
-        },
-        get y() { return origScale.y; },
-        set y(v) {
-          try { origScale.y = baseY * node.__amiyaScaleMul; } catch (e) {}
-        },
-        set: function (x, y) {
-          try {
-            origScale.set(baseX * node.__amiyaScaleMul, baseY * node.__amiyaScaleMul);
-          } catch (e) {}
-        },
-        get: function () { return origScale; }
-      };
-
-      node.__amiyaScaleOrig = origScale;
-      node.__amiyaScaleBaseX = baseX;
-      node.__amiyaScaleBaseY = baseY;
-      node.__amiyaScaleMul = scaleMul;
-      node.__amiyaScaleHooked = true;
-
-      Object.defineProperty(node, 'scale', {
-        configurable: true,
-        get: function () { return proxy; },
-        set: function (v) {
-          try {
-            origScale.x = baseX * node.__amiyaScaleMul;
-            origScale.y = baseY * node.__amiyaScaleMul;
-          } catch (e) {}
-        }
-      });
-
-      origScale.x = baseX * scaleMul;
-      origScale.y = baseY * scaleMul;
+      node.scale.x = node.__origScaleX * scale;
+      node.scale.y = node.__origScaleY * scale;
+      node.__amiyaScaleApplied = true;
     } catch (e) {}
   }
 
@@ -311,10 +267,10 @@
       if (stg) {
         walk(stg, function (c) {
           try {
-            if (c.__amiyaScaleHooked && c.__amiyaScaleOrig) {
-              c.__amiyaScaleMul = 1.0;
-              c.__amiyaScaleOrig.x = c.__amiyaScaleBaseX;
-              c.__amiyaScaleOrig.y = c.__amiyaScaleBaseY;
+            if (c.__amiyaScaleApplied && typeof c.__origScaleX === 'number' && c.scale) {
+              c.scale.x = c.__origScaleX;
+              c.scale.y = c.__origScaleY;
+              c.__amiyaScaleApplied = false;
             }
           } catch (e) {}
           return false;
@@ -777,6 +733,28 @@
       });
     } catch (e) {}
     ensureTextureHooked(node);
+
+    // bodyIdle の表示制御（2つ目のファイルから移植）
+    if (name === 'bodyIdle') {
+      try {
+        Object.defineProperty(node, 'visible', {
+          configurable: true,
+          get: function () {
+            try {
+              var pp = window.__player;
+              if (!pp) return true;
+              var br = find(pp, 'bodyRunning');
+              var dm = find(pp, 'deathMiddleLayer');
+              if (br && br.visible) return false;
+              if (dm && dm.visible) return false;
+              return true;
+            } catch (e) { return true; }
+          },
+          set: function (v) {}
+        });
+      } catch (e) {}
+    }
+
     try { Object.defineProperty(node, 'update', { configurable: true, value: function () {} }); } catch (e) {}
     try { Object.defineProperty(node, 'play', { configurable: true, value: function () { return this; } }); } catch (e) {}
     try { Object.defineProperty(node, 'stop', { configurable: true, value: function () { return this; } }); } catch (e) {}
@@ -804,7 +782,6 @@
   }
 
   // ===== アニメーション別オフセット適用 =====
-  // name: SHEETS のキー（bodyIdle / bodyRunning / deathMiddleLayer / dieIdle）
   function applyOffset(node, name) {
     if (!node) return;
     if (typeof node.__origY !== 'number') { node.__origY = node.y; }
@@ -863,7 +840,7 @@
     node.__ownTextures = ownTextures;
     node.__amiyaFrame = 0;
     applyOffset(node, name);
-    hookScale(node, SHEETS[name].scale || 1.0);
+    applyScale(node, SHEETS[name].scale || 1.0);
 
     if (!st) {
       st = {
@@ -933,7 +910,7 @@
       node.__ownTextures = ownTextures;
       node.__amiyaFrame = 0;
       applyOffset(node, name);
-      hookScale(node, SHEETS[name].scale || 1.0);
+      applyScale(node, SHEETS[name].scale || 1.0);
 
       var st = {
         node: node,
@@ -1046,7 +1023,7 @@
           if (node.visible) {
             if (st.dieStage === 'die') {
               applyOffset(node, 'deathMiddleLayer');
-              hookScale(node, st.scale || 1.0);
+              applyScale(node, st.scale || 1.0);
               st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
               frameIdx = Math.floor(st.frameIndex);
               if (frameIdx >= st.frames) frameIdx = st.frames - 1;
@@ -1055,7 +1032,7 @@
               if (st.frameIndex >= st.frames) { st.dieStage = 'idle'; st.frameIndex = 0; }
             } else {
               applyOffset(node, 'dieIdle');
-              hookScale(node, st.idleScale || 1.0);
+              applyScale(node, st.idleScale || 1.0);
               st.frameIndex = (st.frameIndex + dt * FPS) % st.idleFrames;
               frameIdx = Math.floor(st.frameIndex);
               if (frameIdx >= st.idleFrames) frameIdx = st.idleFrames - 1;
@@ -1064,14 +1041,14 @@
             }
           } else {
             applyOffset(node, 'deathMiddleLayer');
-            hookScale(node, st.scale || 1.0);
+            applyScale(node, st.scale || 1.0);
             if (st.dieStage !== 'die') { st.dieStage = 'die'; st.frameIndex = 0; }
             frameIdx = 0;
             tex = st.textures[0];
           }
         } else {
           applyOffset(node, name);
-          hookScale(node, st.scale || 1.0);
+          applyScale(node, st.scale || 1.0);
           st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
           frameIdx = Math.floor(st.frameIndex);
           if (frameIdx >= st.frames) frameIdx = st.frames - 1;

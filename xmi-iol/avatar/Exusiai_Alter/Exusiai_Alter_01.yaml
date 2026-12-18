@@ -1,0 +1,17 @@
+idle: Exusiai_Alter/Exusiai_Alter_idle.png
+idle_frame: 148
+idle_Scale: 1.0
+
+walk: Exusiai_Alter/Exusiai_Alter_walk.png
+walk_frame: 61
+walk_Scale: 1.0
+
+die: Exusiai_Alter/Exusiai_Alter_Die.png
+die_frame: 28
+die_Scale: 1.0
+
+die_idle: Exusiai_Alter/Exusiai_Alter_sleep.png
+die_idle_frame: 85
+die_idle_Scale: 1.0
+
+Name_Height: -105

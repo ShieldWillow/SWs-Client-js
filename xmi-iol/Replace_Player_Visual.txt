@@ -16,13 +16,15 @@
   var injectState = null;
   var avatarLoop = null;
 
-  // ===== スプライト仕様（4096x4096 / 256x256 タイル / 最大256フレーム） =====
-  var SHEET_W = 4096, SHEET_H = 4096;
-  var TILE_W = 256, TILE_H = 256;
-  var COLS = SHEET_W / TILE_W;   // = 16
-  var MAX_FRAMES = COLS * (SHEET_H / TILE_H); // = 256
-  var FRAME_W = TILE_W, FRAME_H = TILE_H;
+  // ===== スプライト仕様（4096x4096 または 8192x8192 / 16x16 タイル / 最大256フレーム） =====
+  var SHEET_SIZES = [4096, 8192];
+  var COLS = 16;                    // 両サイズとも16列
+  var MAX_FRAMES = COLS * COLS;     // = 256
   var FPS = 60;
+
+  function isAllowedSheetSize(w, h) {
+    return w === h && SHEET_SIZES.indexOf(w) !== -1;
+  }
 
   // ===== WSフック =====
   var myPlayerName = null;
@@ -260,7 +262,6 @@
     if (!node || !node.scale) return;
     if (typeof scale !== 'number' || !isFinite(scale) || scale <= 0) scale = 1.0;
 
-    // フックが外されていたら再セットアップ
     if (node.__amiyaScaleHooked && !isScaleHookAlive(node)) {
       node.__amiyaScaleHooked = false;
       node.__amiyaScaleOrig = null;
@@ -346,7 +347,6 @@
     }
   }
 
-  // ゲーム側が scale.x を直接書き換えた場合の保険（Proxy が効かない経路用）
   function enforceScale(node, scale) {
     if (!node || !node.__amiyaScaleOrig) return;
     if (typeof scale !== 'number' || !isFinite(scale) || scale <= 0) return;
@@ -480,9 +480,9 @@
   function validateKtx2BaseTexture(bt) {
     if (!bt) throw new Error('KTX2 ロード結果に BaseTexture がありません');
     var w = bt.width, h = bt.height;
-    if (w !== SHEET_W || h !== SHEET_H) {
+    if (!isAllowedSheetSize(w, h)) {
       throw new Error('KTX2 サイズ不一致: ' + w + 'x' + h +
-                      ' (期待: ' + SHEET_W + 'x' + SHEET_H + ')');
+                      ' (期待: 4096x4096 または 8192x8192)');
     }
     return bt;
   }
@@ -579,9 +579,9 @@
           try {
             var w = img.naturalWidth || img.width || 0;
             var h = img.naturalHeight || img.height || 0;
-            if (w !== SHEET_W || h !== SHEET_H) {
+            if (!isAllowedSheetSize(w, h)) {
               cleanup();
-              reject(new Error('画像は ' + SHEET_W + 'x' + SHEET_H + ' のみ対応 (' + w + 'x' + h + ')'));
+              reject(new Error('画像は 4096x4096 または 8192x8192 のみ対応 (' + w + 'x' + h + ')'));
               return;
             }
             var makeBmp = (typeof createImageBitmap === 'function')
@@ -589,7 +589,7 @@
               : Promise.reject(new Error('createImageBitmap 非対応'));
 
             makeBmp.then(function (bmp) {
-              if (!bmp || bmp.width !== SHEET_W || bmp.height !== SHEET_H) {
+              if (!bmp || !isAllowedSheetSize(bmp.width, bmp.height)) {
                 cleanup();
                 if (bmp && typeof bmp.close === 'function') {
                   try { bmp.close(); } catch (e) {}
@@ -631,23 +631,25 @@
     });
   }
 
-  function forceFrame(tex, frameIdx) {
+  // tileW/tileH を受け取る形に変更
+  function forceFrame(tex, frameIdx, tileW, tileH) {
+    if (!tileW || !tileH) return false;
     if (frameIdx < 0 || frameIdx >= MAX_FRAMES) frameIdx = ((frameIdx % MAX_FRAMES) + MAX_FRAMES) % MAX_FRAMES;
     var col = frameIdx % COLS;
     var row = Math.floor(frameIdx / COLS);
-    var x = col * FRAME_W, y = row * FRAME_H;
+    var x = col * tileW, y = row * tileH;
     var RectCtor = null;
     try { RectCtor = tex.frame && tex.frame.constructor; } catch (e) {}
     if (!RectCtor) { try { RectCtor = tex.orig && tex.orig.constructor; } catch (e) {} }
     if (!RectCtor) { return false; }
-    var rect = new RectCtor(x, y, FRAME_W, FRAME_H);
+    var rect = new RectCtor(x, y, tileW, tileH);
     try { tex.frame = rect; } catch (e) {}
     try { tex._frame = rect; } catch (e) {}
     try { tex.noFrame = false; } catch (e) {}
     try { tex._noFrame = false; } catch (e) {}
     try {
       var cur = tex.frame;
-      if (!cur || cur.width !== FRAME_W || cur.height !== FRAME_H) {
+      if (!cur || cur.width !== tileW || cur.height !== tileH) {
         Object.defineProperty(tex, 'frame', {
           configurable: true,
           get: function () { return rect; },
@@ -657,7 +659,7 @@
     } catch (e) {}
     try {
       var f = tex.frame;
-      return !!(f && f.width === FRAME_W && f.height === FRAME_H);
+      return !!(f && f.width === tileW && f.height === tileH);
     } catch (e) { return false; }
   }
 
@@ -752,6 +754,7 @@
     return null;
   }
 
+  // 戻り値を { textures, tileW, tileH } に変更
   function buildOwnTextures(node, source, frames) {
     if (!node || !node.textures || !node.textures[0]) {
       console.warn('[xmiIOL avatar] node.textures[0] missing');
@@ -766,6 +769,7 @@
 
     var template = node.textures[0];
     var bt = null;
+    var tileW = 0, tileH = 0;
 
     if (source.type === 'baseTexture') {
       bt = source.data;
@@ -773,18 +777,29 @@
         console.warn('[xmiIOL avatar] buildOwnTextures: empty baseTexture source');
         return null;
       }
-      if (bt.width !== SHEET_W || bt.height !== SHEET_H) {
+      if (!isAllowedSheetSize(bt.width, bt.height)) {
         console.error('[xmiIOL avatar] KTX2 BaseTexture サイズ不一致: ' +
-                      bt.width + 'x' + bt.height + ' (期待: ' + SHEET_W + 'x' + SHEET_H + ')');
+                      bt.width + 'x' + bt.height + ' (期待: 4096x4096 または 8192x8192)');
         return null;
       }
+      tileW = bt.width / COLS;
+      tileH = bt.height / COLS;
     } else if (source.type === 'bitmap') {
       var origBt = template.baseTexture;
       if (!origBt) {
         console.warn('[xmiIOL avatar] template.baseTexture missing');
         return null;
       }
-      bt = makeOwnBaseTexture(origBt, source.data);
+      var bmp = source.data;
+      if (!bmp || !isAllowedSheetSize(bmp.width, bmp.height)) {
+        console.error('[xmiIOL avatar] bitmap サイズ不一致: ' +
+                      (bmp ? bmp.width + 'x' + bmp.height : 'null') +
+                      ' (期待: 4096x4096 または 8192x8192)');
+        return null;
+      }
+      tileW = bmp.width / COLS;
+      tileH = bmp.height / COLS;
+      bt = makeOwnBaseTexture(origBt, bmp);
       if (!bt) return null;
     } else {
       console.warn('[xmiIOL avatar] buildOwnTextures: unknown source.type: ' + source.type);
@@ -796,15 +811,15 @@
     for (var i = 0; i < frames; i++) {
       var t = template.clone();
       try { t.baseTexture = bt; } catch (e) {}
-      var ok = forceFrame(t, i);
+      var ok = forceFrame(t, i, tileW, tileH);
       if (!ok) console.warn('forceFrame failed for frame ' + i);
       if (t.orig) {
-        try { t.orig = new RectCtor(0, 0, FRAME_W, FRAME_H); } catch (e) {}
+        try { t.orig = new RectCtor(0, 0, tileW, tileH); } catch (e) {}
       }
       if (typeof t.updateUvs === 'function') { try { t.updateUvs(); } catch (e) {} }
       arr.push(t);
     }
-    return arr;
+    return { textures: arr, tileW: tileW, tileH: tileH };
   }
 
   function ensureTextureHooked(node) {
@@ -870,16 +885,16 @@
     try { Object.defineProperty(node, 'autoUpdate', { configurable: true, get: function () { return false; }, set: function (v) {} }); } catch (e) {}
   }
 
-  function updateUVsFromIdx(node, tex, frameIdx) {
+  function updateUVsFromIdx(node, tex, frameIdx, tileW, tileH) {
     try {
       var col = frameIdx % COLS;
       var row = Math.floor(frameIdx / COLS);
       var bt = tex.baseTexture;
       var btW = bt.width, btH = bt.height;
       if (!btW || !btH) return;
-      var fx = col * FRAME_W, fy = row * FRAME_H;
+      var fx = col * tileW, fy = row * tileH;
       var u0 = fx / btW, v0 = fy / btH;
-      var u1 = (fx + FRAME_W) / btW, v1 = (fy + FRAME_H) / btH;
+      var u1 = (fx + tileW) / btW, v1 = (fy + tileH) / btH;
       var uvs = node.uvs;
       if (!uvs) return;
       uvs[0] = u0; uvs[1] = v0;
@@ -904,12 +919,12 @@
     } catch (e) {}
   }
 
-  function refreshNode(node, tex, frameIdx) {
+  function refreshNode(node, tex, frameIdx, tileW, tileH) {
     try {
       try {
         var f = tex.frame;
-        if (!f || f.width !== FRAME_W || f.height !== FRAME_H) {
-          forceFrame(tex, frameIdx);
+        if (!f || f.width !== tileW || f.height !== tileH) {
+          forceFrame(tex, frameIdx, tileW, tileH);
         }
       } catch (e) {}
       if (node.__origTexSet) {
@@ -922,7 +937,7 @@
       node._transformID = -1;
       node._updateID = (node._updateID || 0) + 1;
       if (typeof frameIdx === 'number') {
-        updateUVsFromIdx(node, tex, frameIdx);
+        updateUVsFromIdx(node, tex, frameIdx, tileW, tileH);
       }
       if (typeof node.updateUvs === 'function') { try { node.updateUvs(); } catch (e) {} }
       if (typeof node.calculateVertices === 'function') { try { node.calculateVertices(); } catch (e) {} }
@@ -937,8 +952,11 @@
     var frames = SHEETS[name].frames;
     if (frames > MAX_FRAMES) frames = MAX_FRAMES;
 
-    var ownTextures = buildOwnTextures(node, sources[name], frames);
-    if (!ownTextures) return null;
+    var built = buildOwnTextures(node, sources[name], frames);
+    if (!built) return null;
+    var ownTextures = built.textures;
+    var tileW = built.tileW;
+    var tileH = built.tileH;
 
     try { node.__origTextures = node.textures; } catch (e) {}
     try { node.textures = ownTextures; } catch (e) {}
@@ -955,7 +973,9 @@
         textures: ownTextures,
         frames: frames,
         frameIndex: 0,
-        scale: SHEETS[name].scale || 1.0
+        scale: SHEETS[name].scale || 1.0,
+        tileW: tileW,
+        tileH: tileH
       };
     } else {
       st.node = node;
@@ -963,14 +983,18 @@
       st.frames = frames;
       st.frameIndex = 0;
       st.scale = SHEETS[name].scale || 1.0;
+      st.tileW = tileW;
+      st.tileH = tileH;
     }
     if (name === 'deathMiddleLayer' && sources.dieIdle && DIE_IDLE) {
       var idleFrames = DIE_IDLE.frames;
       if (idleFrames > MAX_FRAMES) idleFrames = MAX_FRAMES;
-      var idleTextures = buildOwnTextures(node, sources.dieIdle, idleFrames);
-      if (idleTextures) {
-        st.idleTextures = idleTextures;
+      var idleBuilt = buildOwnTextures(node, sources.dieIdle, idleFrames);
+      if (idleBuilt) {
+        st.idleTextures = idleBuilt.textures;
         st.idleFrames = idleFrames;
+        st.idleTileW = idleBuilt.tileW;
+        st.idleTileH = idleBuilt.tileH;
         st.idleScale = DIE_IDLE.scale || 1.0;
         st.dieStage = 'die';
       }
@@ -988,12 +1012,19 @@
       if (!node.textures || !node.textures[0]) continue;
       var frames = SHEETS[name].frames;
       if (frames > MAX_FRAMES) frames = MAX_FRAMES;
-      var textures = buildOwnTextures(node, sources[name], frames);
-      if (!textures) {
+      var built = buildOwnTextures(node, sources[name], frames);
+      if (!built) {
         console.error('[xmiIOL avatar] Pre-build failed for ' + name + '. Aborting.');
         return state;
       }
-      prebuilt.push({ name: name, node: node, textures: textures, frames: frames });
+      prebuilt.push({
+        name: name,
+        node: node,
+        textures: built.textures,
+        tileW: built.tileW,
+        tileH: built.tileH,
+        frames: frames
+      });
     }
 
     if (prebuilt.length === 0) {
@@ -1009,6 +1040,8 @@
       var node = entry.node;
       var ownTextures = entry.textures;
       var frames = entry.frames;
+      var tileW = entry.tileW;
+      var tileH = entry.tileH;
 
       try { node.__origTextures = node.textures; } catch (e) {}
       try { node.textures = ownTextures; } catch (e) {}
@@ -1024,16 +1057,20 @@
         textures: ownTextures,
         frames: frames,
         frameIndex: 0,
-        scale: SHEETS[name].scale || 1.0
+        scale: SHEETS[name].scale || 1.0,
+        tileW: tileW,
+        tileH: tileH
       };
 
       if (name === 'deathMiddleLayer' && sources.dieIdle && DIE_IDLE) {
         var idleFrames = DIE_IDLE.frames;
         if (idleFrames > MAX_FRAMES) idleFrames = MAX_FRAMES;
-        var idleTextures = buildOwnTextures(node, sources.dieIdle, idleFrames);
-        if (idleTextures) {
-          st.idleTextures = idleTextures;
+        var idleBuilt = buildOwnTextures(node, sources.dieIdle, idleFrames);
+        if (idleBuilt) {
+          st.idleTextures = idleBuilt.textures;
           st.idleFrames = idleFrames;
+          st.idleTileW = idleBuilt.tileW;
+          st.idleTileH = idleBuilt.tileH;
           st.idleScale = DIE_IDLE.scale || 1.0;
           st.dieStage = 'die';
         }
@@ -1126,9 +1163,14 @@
 
         var tex;
         var frameIdx;
+        var curTileW = st.tileW;
+        var curTileH = st.tileH;
+
         if (name === 'deathMiddleLayer' && st.idleTextures) {
           if (node.visible) {
             if (st.dieStage === 'die') {
+              curTileW = st.tileW;
+              curTileH = st.tileH;
               applyOffset(node, 'deathMiddleLayer');
               applyScale(node, st.scale || 1.0);
               enforceScale(node, st.scale || 1.0);
@@ -1139,6 +1181,8 @@
               tex = st.textures[frameIdx];
               if (st.frameIndex >= st.frames) { st.dieStage = 'idle'; st.frameIndex = 0; }
             } else {
+              curTileW = st.idleTileW || st.tileW;
+              curTileH = st.idleTileH || st.tileH;
               applyOffset(node, 'dieIdle');
               applyScale(node, st.idleScale || 1.0);
               enforceScale(node, st.idleScale || 1.0);
@@ -1149,6 +1193,8 @@
               tex = st.idleTextures[frameIdx];
             }
           } else {
+            curTileW = st.tileW;
+            curTileH = st.tileH;
             applyOffset(node, 'deathMiddleLayer');
             applyScale(node, st.scale || 1.0);
             enforceScale(node, st.scale || 1.0);
@@ -1166,7 +1212,7 @@
           node.__amiyaFrame = frameIdx;
           tex = st.textures[frameIdx];
         }
-        refreshNode(node, tex, frameIdx);
+        refreshNode(node, tex, frameIdx, curTileW, curTileH);
       }
       avatarLoop = requestAnimationFrame(loop);
     }
@@ -1682,10 +1728,7 @@
     panel: panel,
     destroy: destroyAll,
     spec: {
-      sheetWidth: SHEET_W,
-      sheetHeight: SHEET_H,
-      tileWidth: TILE_W,
-      tileHeight: TILE_H,
+      allowedSheetSizes: SHEET_SIZES,
       cols: COLS,
       maxFrames: MAX_FRAMES
     }

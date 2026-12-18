@@ -206,7 +206,6 @@
               'bodyWin', 'deathBackLayer', 'deathFrontLayer'];
   var OFFSET_Y = 210;
   var NAME_OFFSET_Y = -105;
-  // アニメーション別オフセット
   var SHEET_OFFSETS = {};
   var nickname = null;
   var nicknameTick = 0;
@@ -247,17 +246,124 @@
     } catch (e) {}
   }
 
-  // ===== scale 適用（2つ目のファイルと同じシンプル方式） =====
+  // ===== scale フック生存チェック =====
+  function isScaleHookAlive(node) {
+    if (!node || !node.__amiyaScaleHooked) return false;
+    try {
+      var d = Object.getOwnPropertyDescriptor(node, 'scale');
+      return !!(d && typeof d.get === 'function');
+    } catch (e) { return false; }
+  }
+
+  // ===== scale 適用（Proxy + 毎フレーム強制補正） =====
   function applyScale(node, scale) {
     if (!node || !node.scale) return;
-    if (typeof node.__origScaleX !== 'number') {
-      node.__origScaleX = node.scale.x;
-      node.__origScaleY = node.scale.y;
+    if (typeof scale !== 'number' || !isFinite(scale) || scale <= 0) scale = 1.0;
+
+    // フックが外されていたら再セットアップ
+    if (node.__amiyaScaleHooked && !isScaleHookAlive(node)) {
+      node.__amiyaScaleHooked = false;
+      node.__amiyaScaleOrig = null;
     }
+
+    if (node.__amiyaScaleHooked && node.__amiyaScaleOrig) {
+      node.__amiyaScaleMul = scale;
+      try {
+        var orig = node.__amiyaScaleOrig;
+        var sxs = orig.x < 0 ? -1 : 1;
+        var sys = orig.y < 0 ? -1 : 1;
+        if (Math.abs(orig.x) !== scale) orig.x = sxs * scale;
+        if (Math.abs(orig.y) !== scale) orig.y = sys * scale;
+      } catch (e) {}
+      return;
+    }
+
     try {
-      node.scale.x = node.__origScaleX * scale;
-      node.scale.y = node.__origScaleY * scale;
+      var origScale = node.scale;
+      if (!origScale) return;
+
+      node.__amiyaScaleOrig = origScale;
+      node.__amiyaScaleMul = scale;
+      node.__amiyaScaleHooked = true;
       node.__amiyaScaleApplied = true;
+
+      var proxy;
+      if (typeof Proxy === 'function') {
+        proxy = new Proxy(origScale, {
+          set: function (target, prop, value) {
+            if (prop === 'x') {
+              var sign = (typeof value === 'number' && value < 0) ? -1 : 1;
+              try { target.x = sign * node.__amiyaScaleMul; } catch (e) {}
+              return true;
+            }
+            if (prop === 'y') {
+              var sign = (typeof value === 'number' && value < 0) ? -1 : 1;
+              try { target.y = sign * node.__amiyaScaleMul; } catch (e) {}
+              return true;
+            }
+            try { target[prop] = value; } catch (e) {}
+            return true;
+          },
+          get: function (target, prop) {
+            if (prop === 'set') {
+              return function (x, y) {
+                var sx = (typeof x === 'number' && x < 0) ? -1 : 1;
+                var sy = (typeof y === 'number' && y < 0) ? -1 : 1;
+                try {
+                  target.x = sx * node.__amiyaScaleMul;
+                  target.y = sy * node.__amiyaScaleMul;
+                } catch (e) {}
+              };
+            }
+            return target[prop];
+          }
+        });
+      } else {
+        proxy = origScale;
+      }
+
+      Object.defineProperty(node, 'scale', {
+        configurable: true,
+        get: function () { return proxy; },
+        set: function (v) {
+          try {
+            if (v && typeof v === 'object' && typeof v.x === 'number' && typeof v.y === 'number') {
+              var sx = (v.x < 0) ? -1 : 1;
+              var sy = (v.y < 0) ? -1 : 1;
+              origScale.x = sx * node.__amiyaScaleMul;
+              origScale.y = sy * node.__amiyaScaleMul;
+            }
+          } catch (e) {}
+        }
+      });
+
+      var initSx = origScale.x < 0 ? -1 : 1;
+      var initSy = origScale.y < 0 ? -1 : 1;
+      origScale.x = initSx * scale;
+      origScale.y = initSy * scale;
+    } catch (e) {
+      console.warn('[xmiIOL avatar] applyScale setup failed:', e);
+    }
+  }
+
+  // ゲーム側が scale.x を直接書き換えた場合の保険（Proxy が効かない経路用）
+  function enforceScale(node, scale) {
+    if (!node || !node.__amiyaScaleOrig) return;
+    if (typeof scale !== 'number' || !isFinite(scale) || scale <= 0) return;
+    try {
+      var orig = node.__amiyaScaleOrig;
+      var curX = orig.x;
+      var curY = orig.y;
+      var wantX = (curX < 0 ? -1 : 1) * scale;
+      var wantY = (curY < 0 ? -1 : 1) * scale;
+      if (Math.abs(curX - wantX) > 0.001) {
+        orig.x = wantX;
+        node._transformID = -1;
+      }
+      if (Math.abs(curY - wantY) > 0.001) {
+        orig.y = wantY;
+        node._transformID = -1;
+      }
     } catch (e) {}
   }
 
@@ -267,10 +373,13 @@
       if (stg) {
         walk(stg, function (c) {
           try {
-            if (c.__amiyaScaleApplied && typeof c.__origScaleX === 'number' && c.scale) {
-              c.scale.x = c.__origScaleX;
-              c.scale.y = c.__origScaleY;
-              c.__amiyaScaleApplied = false;
+            if (c.__amiyaScaleHooked && c.__amiyaScaleOrig) {
+              c.__amiyaScaleMul = 1.0;
+              var orig = c.__amiyaScaleOrig;
+              var sxs = orig.x < 0 ? -1 : 1;
+              var sys = orig.y < 0 ? -1 : 1;
+              orig.x = sxs * 1.0;
+              orig.y = sys * 1.0;
             }
           } catch (e) {}
           return false;
@@ -734,7 +843,6 @@
     } catch (e) {}
     ensureTextureHooked(node);
 
-    // bodyIdle の表示制御（2つ目のファイルから移植）
     if (name === 'bodyIdle') {
       try {
         Object.defineProperty(node, 'visible', {
@@ -781,7 +889,6 @@
     } catch (e) {}
   }
 
-  // ===== アニメーション別オフセット適用 =====
   function applyOffset(node, name) {
     if (!node) return;
     if (typeof node.__origY !== 'number') { node.__origY = node.y; }
@@ -1024,6 +1131,7 @@
             if (st.dieStage === 'die') {
               applyOffset(node, 'deathMiddleLayer');
               applyScale(node, st.scale || 1.0);
+              enforceScale(node, st.scale || 1.0);
               st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
               frameIdx = Math.floor(st.frameIndex);
               if (frameIdx >= st.frames) frameIdx = st.frames - 1;
@@ -1033,6 +1141,7 @@
             } else {
               applyOffset(node, 'dieIdle');
               applyScale(node, st.idleScale || 1.0);
+              enforceScale(node, st.idleScale || 1.0);
               st.frameIndex = (st.frameIndex + dt * FPS) % st.idleFrames;
               frameIdx = Math.floor(st.frameIndex);
               if (frameIdx >= st.idleFrames) frameIdx = st.idleFrames - 1;
@@ -1042,6 +1151,7 @@
           } else {
             applyOffset(node, 'deathMiddleLayer');
             applyScale(node, st.scale || 1.0);
+            enforceScale(node, st.scale || 1.0);
             if (st.dieStage !== 'die') { st.dieStage = 'die'; st.frameIndex = 0; }
             frameIdx = 0;
             tex = st.textures[0];
@@ -1049,6 +1159,7 @@
         } else {
           applyOffset(node, name);
           applyScale(node, st.scale || 1.0);
+          enforceScale(node, st.scale || 1.0);
           st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
           frameIdx = Math.floor(st.frameIndex);
           if (frameIdx >= st.frames) frameIdx = st.frames - 1;

@@ -206,6 +206,7 @@
               'bodyWin', 'deathBackLayer', 'deathFrontLayer'];
   var OFFSET_Y = 210;
   var NAME_OFFSET_Y = -105;
+  var SHEET_OFFSETS = {};
   var nickname = null;
   var nicknameTick = 0;
 
@@ -245,82 +246,35 @@
     } catch (e) {}
   }
 
-  // ===== scale フック（ゲームの上書き対策） =====
-  // 注入ノードの scale を「ゲームが 1.0 を書いても基準倍率を維持」するプロキシに差し替える
-  function hookScale(node, scaleMul) {
+  // ===== scale（昔の applyScale ベース・符号は触らない） =====
+  // 注入ノードの scale だけを乗算で上書きする。
+  // 親コンテナ（character_<name>）が scale.x = -1 で向き反転しても、
+  // 注入ノードは自分の scale を掛けるだけなので親の反転は継承される。
+  function applyScale(node, scale) {
     if (!node || !node.scale) return;
-    if (node.__amiyaScaleHooked) {
-      // 倍率だけ更新
-      node.__amiyaScaleMul = scaleMul;
-      // 既存 proxy 経由で即時反映
-      try {
-        var orig = node.__amiyaScaleOrig;
-        if (orig) {
-          orig.x = node.__amiyaScaleBaseX * scaleMul;
-          orig.y = node.__amiyaScaleBaseY * scaleMul;
-        }
-      } catch (e) {}
-      return;
+    if (typeof node.__origScaleX !== 'number') {
+      node.__origScaleX = node.scale.x;
+      node.__origScaleY = node.scale.y;
     }
     try {
-      var origScale = node.scale;
-      var baseX = origScale.x;
-      var baseY = origScale.y;
-
-      // Pixi の ObservablePoint を想定したプロキシ
-      var proxy = {
-        get x() { return origScale.x; },
-        set x(v) {
-          try { origScale.x = baseX * node.__amiyaScaleMul; } catch (e) {}
-        },
-        get y() { return origScale.y; },
-        set y(v) {
-          try { origScale.y = baseY * node.__amiyaScaleMul; } catch (e) {}
-        },
-        set: function (x, y) {
-          try {
-            origScale.set(baseX * node.__amiyaScaleMul, baseY * node.__amiyaScaleMul);
-          } catch (e) {}
-        },
-        get: function () { return origScale; }
-      };
-
-      node.__amiyaScaleOrig = origScale;
-      node.__amiyaScaleBaseX = baseX;
-      node.__amiyaScaleBaseY = baseY;
-      node.__amiyaScaleMul = scaleMul;
-      node.__amiyaScaleHooked = true;
-
-      Object.defineProperty(node, 'scale', {
-        configurable: true,
-        get: function () { return proxy; },
-        set: function (v) {
-          // ゲームが scale オブジェクト自体を差し替えようとしても無視
-          // （ただし倍率が変わっていたら再適用）
-          try {
-            origScale.x = baseX * node.__amiyaScaleMul;
-            origScale.y = baseY * node.__amiyaScaleMul;
-          } catch (e) {}
-        }
-      });
-
-      // 初期反映
-      origScale.x = baseX * scaleMul;
-      origScale.y = baseY * scaleMul;
+      var targetX = node.__origScaleX * scale;
+      var targetY = node.__origScaleY * scale;
+      if (Math.abs(node.scale.x - targetX) > 1e-4) node.scale.x = targetX;
+      if (Math.abs(node.scale.y - targetY) > 1e-4) node.scale.y = targetY;
+      node.__amiyaScaleApplied = true;
     } catch (e) {}
   }
 
-  // resetScales は hookScale 前提なので「基準倍率を 1.0 に」戻すだけ
   function resetScales() {
     try {
       var stg = getStage();
       if (stg) {
         walk(stg, function (c) {
           try {
-            if (c.__amiyaScaleHooked && c.__amiyaScaleOrig) {
-              c.__amiyaScaleMul = 1.0;
-              c.__amiyaScaleOrig.x = c.__amiyaScaleBaseX;
-              c.__amiyaScaleOrig.y = c.__amiyaScaleBaseY;
+            if (c.__amiyaScaleApplied && typeof c.__origScaleX === 'number' && c.scale) {
+              c.scale.x = c.__origScaleX;
+              c.scale.y = c.__origScaleY;
+              c.__amiyaScaleApplied = false;
             }
           } catch (e) {}
           return false;
@@ -376,7 +330,7 @@
 
       if (!n.__amiyaHidden) {
         try {
-          Object.defineProperty(n, 'renderable', {
+          Object.defineProperty(n, 'visible', {
             configurable: true,
             get: function () { return false; },
             set: function (v) {}
@@ -389,7 +343,7 @@
     });
   }
 
-  // ===== KTX2 判定/ロード =====
+  // ===== KTX2 =====
   function isKtx2Url(url) {
     if (!url) return false;
     var s = String(url);
@@ -809,10 +763,20 @@
     } catch (e) {}
   }
 
-  function applyOffset(node) {
+  // ===== アニメーション別オフセット =====
+  function applyOffset(node, name) {
     if (!node) return;
     if (typeof node.__origY !== 'number') { node.__origY = node.y; }
-    try { node.y = node.__origY + OFFSET_Y; } catch (e) {}
+    if (typeof node.__origX !== 'number') { node.__origX = node.x; }
+
+    var off = SHEET_OFFSETS[name] || {};
+    var dx = (typeof off.x === 'number') ? off.x : 0;
+    var dy = (typeof off.y === 'number') ? off.y : OFFSET_Y;
+
+    try {
+      node.x = node.__origX + dx;
+      node.y = node.__origY + dy;
+    } catch (e) {}
   }
 
   function refreshNode(node, tex, frameIdx) {
@@ -857,8 +821,8 @@
     neutralize(node, name);
     node.__ownTextures = ownTextures;
     node.__amiyaFrame = 0;
-    applyOffset(node);
-    hookScale(node, SHEETS[name].scale || 1.0);
+    applyOffset(node, name);
+    applyScale(node, SHEETS[name].scale || 1.0);
 
     if (!st) {
       st = {
@@ -927,8 +891,8 @@
       neutralize(node, name);
       node.__ownTextures = ownTextures;
       node.__amiyaFrame = 0;
-      applyOffset(node);
-      hookScale(node, SHEETS[name].scale || 1.0);
+      applyOffset(node, name);
+      applyScale(node, SHEETS[name].scale || 1.0);
 
       var st = {
         node: node,
@@ -1035,14 +999,13 @@
           try { node.textures = st.textures; } catch (e) {}
         }
 
-        applyOffset(node);
-
         var tex;
         var frameIdx;
         if (name === 'deathMiddleLayer' && st.idleTextures) {
           if (node.visible) {
             if (st.dieStage === 'die') {
-              hookScale(node, st.scale || 1.0);
+              applyOffset(node, 'deathMiddleLayer');
+              applyScale(node, st.scale || 1.0);
               st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
               frameIdx = Math.floor(st.frameIndex);
               if (frameIdx >= st.frames) frameIdx = st.frames - 1;
@@ -1050,7 +1013,8 @@
               tex = st.textures[frameIdx];
               if (st.frameIndex >= st.frames) { st.dieStage = 'idle'; st.frameIndex = 0; }
             } else {
-              hookScale(node, st.idleScale || 1.0);
+              applyOffset(node, 'dieIdle');
+              applyScale(node, st.idleScale || 1.0);
               st.frameIndex = (st.frameIndex + dt * FPS) % st.idleFrames;
               frameIdx = Math.floor(st.frameIndex);
               if (frameIdx >= st.idleFrames) frameIdx = st.idleFrames - 1;
@@ -1058,13 +1022,15 @@
               tex = st.idleTextures[frameIdx];
             }
           } else {
-            hookScale(node, st.scale || 1.0);
+            applyOffset(node, 'deathMiddleLayer');
+            applyScale(node, st.scale || 1.0);
             if (st.dieStage !== 'die') { st.dieStage = 'die'; st.frameIndex = 0; }
             frameIdx = 0;
             tex = st.textures[0];
           }
         } else {
-          hookScale(node, st.scale || 1.0);
+          applyOffset(node, name);
+          applyScale(node, st.scale || 1.0);
           st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
           frameIdx = Math.floor(st.frameIndex);
           if (frameIdx >= st.frames) frameIdx = st.frames - 1;
@@ -1162,9 +1128,16 @@
     return isNaN(n) ? fallback : n;
   }
 
+  function parseOffsetVal(val) {
+    if (val === undefined || val === null || val === '') return null;
+    var n = parseFloat(val);
+    return isNaN(n) ? null : n;
+  }
+
   function buildSheetsFromProfile(profile) {
     SHEETS = {};
     DIE_IDLE = null;
+    SHEET_OFFSETS = {};
     if (!profile) return {};
 
     NAME_OFFSET_Y = -105;
@@ -1182,6 +1155,10 @@
         scale: parseFloatOr(profile.idle_Scale, 1.0)
       };
       fileMap.bodyIdle = resolveUrl(profile.idle);
+      SHEET_OFFSETS.bodyIdle = {
+        x: parseOffsetVal(profile.idle_offset_x),
+        y: parseOffsetVal(profile.idle_offset_y)
+      };
     }
     if (profile.walk) {
       SHEETS.bodyRunning = {
@@ -1190,6 +1167,10 @@
         scale: parseFloatOr(profile.walk_Scale, 1.0)
       };
       fileMap.bodyRunning = resolveUrl(profile.walk);
+      SHEET_OFFSETS.bodyRunning = {
+        x: parseOffsetVal(profile.walk_offset_x),
+        y: parseOffsetVal(profile.walk_offset_y)
+      };
     }
     if (profile.die) {
       SHEETS.deathMiddleLayer = {
@@ -1198,6 +1179,10 @@
         scale: parseFloatOr(profile.die_Scale, 1.0)
       };
       fileMap.deathMiddleLayer = resolveUrl(profile.die);
+      SHEET_OFFSETS.deathMiddleLayer = {
+        x: parseOffsetVal(profile.die_offset_x),
+        y: parseOffsetVal(profile.die_offset_y)
+      };
     }
     if (profile.die_idle) {
       DIE_IDLE = {
@@ -1206,6 +1191,10 @@
         scale: parseFloatOr(profile.die_idle_Scale, 1.0)
       };
       fileMap.dieIdle = resolveUrl(profile.die_idle);
+      SHEET_OFFSETS.dieIdle = {
+        x: parseOffsetVal(profile.die_idle_offset_x),
+        y: parseOffsetVal(profile.die_idle_offset_y)
+      };
     }
     return fileMap;
   }

@@ -16,6 +16,14 @@
   var injectState = null;
   var avatarLoop = null;
 
+  // ===== スプライト仕様（4096x4096 / 256x256 タイル / 最大256フレーム） =====
+  var SHEET_W = 4096, SHEET_H = 4096;
+  var TILE_W = 256, TILE_H = 256;
+  var COLS = SHEET_W / TILE_W;   // = 16
+  var MAX_FRAMES = COLS * (SHEET_H / TILE_H); // = 256
+  var FRAME_W = TILE_W, FRAME_H = TILE_H;
+  var FPS = 60;
+
   // ===== WSフック =====
   var myPlayerName = null;
   var wsHooked = false;
@@ -196,7 +204,6 @@
 
   var HIDE = ['head', 'headHelmet', 'headAvatar', 'handsRunning', 'handsWin', 'dust',
               'bodyWin', 'deathBackLayer', 'deathFrontLayer'];
-  var COLS = 10, FRAME_W = 1000, FRAME_H = 1000, FPS = 60;
   var OFFSET_Y = 210;
   var NAME_OFFSET_Y = -105;
   var nickname = null;
@@ -275,6 +282,12 @@
       return res.blob();
     }).then(function (blob) {
       return createImageBitmap(blob);
+    }).then(function (bmp) {
+      if (bmp.width !== SHEET_W || bmp.height !== SHEET_H) {
+        try { if (typeof bmp.close === 'function') bmp.close(); } catch (e) {}
+        throw new Error('画像は ' + SHEET_W + 'x' + SHEET_H + ' のみ対応 (' + bmp.width + 'x' + bmp.height + ')');
+      }
+      return bmp;
     });
   }
 
@@ -295,6 +308,7 @@
   }
 
   function forceFrame(tex, frameIdx) {
+    if (frameIdx < 0 || frameIdx >= MAX_FRAMES) frameIdx = frameIdx % MAX_FRAMES;
     var col = frameIdx % COLS;
     var row = Math.floor(frameIdx / COLS);
     var x = col * FRAME_W, y = row * FRAME_H;
@@ -419,6 +433,9 @@
       console.warn('[xmiIOL avatar] node.textures[0] missing');
       return null;
     }
+    if (typeof frames !== 'number' || frames <= 0) frames = 1;
+    if (frames > MAX_FRAMES) frames = MAX_FRAMES;
+
     var template = node.textures[0];
     var origBt = template.baseTexture;
     if (!origBt) {
@@ -452,7 +469,6 @@
     try {
       var desc = Object.getOwnPropertyDescriptor(node, 'texture');
       if (desc && desc.set && desc.set.name === 'set' && desc.set.toString().indexOf('[native code]') === -1) {
-        // すでに上書き済み
         return;
       }
     } catch (e) {}
@@ -545,10 +561,12 @@
     if (!node) return null;
     if (!bitmaps[name]) return null;
 
-    var ownTextures = buildOwnTextures(node, bitmaps[name], SHEETS[name].frames);
+    var frames = SHEETS[name].frames;
+    if (frames > MAX_FRAMES) frames = MAX_FRAMES;
+
+    var ownTextures = buildOwnTextures(node, bitmaps[name], frames);
     if (!ownTextures) return null;
 
-    // textures 配列自体も注入テクスチャ配列に差し替え（ゲーム側が参照するため）
     try { node.__origTextures = node.textures; } catch (e) {}
     try { node.textures = ownTextures; } catch (e) {}
 
@@ -562,22 +580,24 @@
       st = {
         node: node,
         textures: ownTextures,
-        frames: SHEETS[name].frames,
+        frames: frames,
         frameIndex: 0,
         scale: SHEETS[name].scale || 1.0
       };
     } else {
       st.node = node;
       st.textures = ownTextures;
-      st.frames = SHEETS[name].frames;
+      st.frames = frames;
       st.frameIndex = 0;
       st.scale = SHEETS[name].scale || 1.0;
     }
     if (name === 'deathMiddleLayer' && bitmaps.dieIdle && DIE_IDLE) {
-      var idleTextures = buildOwnTextures(node, bitmaps.dieIdle, DIE_IDLE.frames);
+      var idleFrames = DIE_IDLE.frames;
+      if (idleFrames > MAX_FRAMES) idleFrames = MAX_FRAMES;
+      var idleTextures = buildOwnTextures(node, bitmaps.dieIdle, idleFrames);
       if (idleTextures) {
         st.idleTextures = idleTextures;
-        st.idleFrames = DIE_IDLE.frames;
+        st.idleFrames = idleFrames;
         st.idleScale = DIE_IDLE.scale || 1.0;
         st.dieStage = 'die';
       }
@@ -593,12 +613,14 @@
       var node = find(pp, name);
       if (!node || !bitmaps[name]) continue;
       if (!node.textures || !node.textures[0]) continue;
-      var textures = buildOwnTextures(node, bitmaps[name], SHEETS[name].frames);
+      var frames = SHEETS[name].frames;
+      if (frames > MAX_FRAMES) frames = MAX_FRAMES;
+      var textures = buildOwnTextures(node, bitmaps[name], frames);
       if (!textures) {
         console.error('[xmiIOL avatar] Pre-build failed for ' + name + '. Aborting.');
         return state;
       }
-      prebuilt.push({ name: name, node: node, textures: textures });
+      prebuilt.push({ name: name, node: node, textures: textures, frames: frames });
     }
 
     if (prebuilt.length === 0) {
@@ -613,6 +635,7 @@
       var name = entry.name;
       var node = entry.node;
       var ownTextures = entry.textures;
+      var frames = entry.frames;
 
       try { node.__origTextures = node.textures; } catch (e) {}
       try { node.textures = ownTextures; } catch (e) {}
@@ -626,16 +649,18 @@
       var st = {
         node: node,
         textures: ownTextures,
-        frames: SHEETS[name].frames,
+        frames: frames,
         frameIndex: 0,
         scale: SHEETS[name].scale || 1.0
       };
 
       if (name === 'deathMiddleLayer' && bitmaps.dieIdle && DIE_IDLE) {
-        var idleTextures = buildOwnTextures(node, bitmaps.dieIdle, DIE_IDLE.frames);
+        var idleFrames = DIE_IDLE.frames;
+        if (idleFrames > MAX_FRAMES) idleFrames = MAX_FRAMES;
+        var idleTextures = buildOwnTextures(node, bitmaps.dieIdle, idleFrames);
         if (idleTextures) {
           st.idleTextures = idleTextures;
-          st.idleFrames = DIE_IDLE.frames;
+          st.idleFrames = idleFrames;
           st.idleScale = DIE_IDLE.scale || 1.0;
           st.dieStage = 'die';
         }
@@ -720,9 +745,7 @@
         if (node._destroyed || !node.transform || !node.parent) continue;
         if (window.__player && !isInContainer(node, window.__player)) continue;
 
-        // 毎フレーム texture hook を再確認（ゲーム側の再定義対策）
         ensureTextureHooked(node);
-        // textures 配列が元に戻されていたら再差し替え
         if (node.textures !== st.textures) {
           try { node.__origTextures = node.textures; } catch (e) {}
           try { node.textures = st.textures; } catch (e) {}
@@ -738,6 +761,7 @@
               applyScale(node, st.scale || 1.0);
               st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
               frameIdx = Math.floor(st.frameIndex);
+              if (frameIdx >= st.frames) frameIdx = st.frames - 1;
               node.__amiyaFrame = frameIdx;
               tex = st.textures[frameIdx];
               if (st.frameIndex >= st.frames) { st.dieStage = 'idle'; st.frameIndex = 0; }
@@ -745,6 +769,7 @@
               applyScale(node, st.idleScale || 1.0);
               st.frameIndex = (st.frameIndex + dt * FPS) % st.idleFrames;
               frameIdx = Math.floor(st.frameIndex);
+              if (frameIdx >= st.idleFrames) frameIdx = st.idleFrames - 1;
               node.__amiyaFrame = frameIdx;
               tex = st.idleTextures[frameIdx];
             }
@@ -758,6 +783,7 @@
           applyScale(node, st.scale || 1.0);
           st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
           frameIdx = Math.floor(st.frameIndex);
+          if (frameIdx >= st.frames) frameIdx = st.frames - 1;
           node.__amiyaFrame = frameIdx;
           tex = st.textures[frameIdx];
         }
@@ -842,6 +868,11 @@
     return (isNaN(n) || n <= 0) ? fallback : n;
   }
 
+  function parseIntOrCap(val, fallback, max) {
+    var n = parseIntOr(val, fallback);
+    return (n > max) ? max : n;
+  }
+
   function parseFloatOr(val, fallback) {
     var n = parseFloat(val);
     return isNaN(n) ? fallback : n;
@@ -863,7 +894,7 @@
     if (profile.idle) {
       SHEETS.bodyIdle = {
         file: profile.idle,
-        frames: parseIntOr(profile.idle_frame, 45),
+        frames: parseIntOrCap(profile.idle_frame, 45, MAX_FRAMES),
         scale: parseFloatOr(profile.idle_Scale, 1.0)
       };
       fileMap.bodyIdle = resolveUrl(profile.idle);
@@ -871,7 +902,7 @@
     if (profile.walk) {
       SHEETS.bodyRunning = {
         file: profile.walk,
-        frames: parseIntOr(profile.walk_frame, 45),
+        frames: parseIntOrCap(profile.walk_frame, 45, MAX_FRAMES),
         scale: parseFloatOr(profile.walk_Scale, 1.0)
       };
       fileMap.bodyRunning = resolveUrl(profile.walk);
@@ -879,7 +910,7 @@
     if (profile.die) {
       SHEETS.deathMiddleLayer = {
         file: profile.die,
-        frames: parseIntOr(profile.die_frame, 50),
+        frames: parseIntOrCap(profile.die_frame, 50, MAX_FRAMES),
         scale: parseFloatOr(profile.die_Scale, 1.0)
       };
       fileMap.deathMiddleLayer = resolveUrl(profile.die);
@@ -887,7 +918,7 @@
     if (profile.die_idle) {
       DIE_IDLE = {
         file: profile.die_idle,
-        frames: parseIntOr(profile.die_idle_frame, 30),
+        frames: parseIntOrCap(profile.die_idle_frame, 30, MAX_FRAMES),
         scale: parseFloatOr(profile.die_idle_Scale, 1.0)
       };
       fileMap.dieIdle = resolveUrl(profile.die_idle);
@@ -1244,6 +1275,15 @@
     loadProfiles: loadProfiles,
     getMyPlayerName: getMyPlayerName,
     panel: panel,
-    destroy: destroyAll
+    destroy: destroyAll,
+    // 追加: 仕様情報
+    spec: {
+      sheetWidth: SHEET_W,
+      sheetHeight: SHEET_H,
+      tileWidth: TILE_W,
+      tileHeight: TILE_H,
+      cols: COLS,
+      maxFrames: MAX_FRAMES
+    }
   };
 })();

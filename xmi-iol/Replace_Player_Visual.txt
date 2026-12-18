@@ -206,6 +206,7 @@
               'bodyWin', 'deathBackLayer', 'deathFrontLayer'];
   var OFFSET_Y = 210;
   var NAME_OFFSET_Y = -105;
+  // アニメーション別オフセット
   var SHEET_OFFSETS = {};
   var nickname = null;
   var nicknameTick = 0;
@@ -246,19 +247,61 @@
     } catch (e) {}
   }
 
-  // ===== scale（昔の applyScale ベース・符号は触らない） =====
-  function applyScale(node, scale) {
+  // ===== scale フック =====
+  function hookScale(node, scaleMul) {
     if (!node || !node.scale) return;
-    if (typeof node.__origScaleX !== 'number') {
-      node.__origScaleX = node.scale.x;
-      node.__origScaleY = node.scale.y;
+    if (node.__amiyaScaleHooked) {
+      node.__amiyaScaleMul = scaleMul;
+      try {
+        var orig = node.__amiyaScaleOrig;
+        if (orig) {
+          orig.x = node.__amiyaScaleBaseX * scaleMul;
+          orig.y = node.__amiyaScaleBaseY * scaleMul;
+        }
+      } catch (e) {}
+      return;
     }
     try {
-      var targetX = node.__origScaleX * scale;
-      var targetY = node.__origScaleY * scale;
-      if (Math.abs(node.scale.x - targetX) > 1e-4) node.scale.x = targetX;
-      if (Math.abs(node.scale.y - targetY) > 1e-4) node.scale.y = targetY;
-      node.__amiyaScaleApplied = true;
+      var origScale = node.scale;
+      var baseX = origScale.x;
+      var baseY = origScale.y;
+
+      var proxy = {
+        get x() { return origScale.x; },
+        set x(v) {
+          try { origScale.x = baseX * node.__amiyaScaleMul; } catch (e) {}
+        },
+        get y() { return origScale.y; },
+        set y(v) {
+          try { origScale.y = baseY * node.__amiyaScaleMul; } catch (e) {}
+        },
+        set: function (x, y) {
+          try {
+            origScale.set(baseX * node.__amiyaScaleMul, baseY * node.__amiyaScaleMul);
+          } catch (e) {}
+        },
+        get: function () { return origScale; }
+      };
+
+      node.__amiyaScaleOrig = origScale;
+      node.__amiyaScaleBaseX = baseX;
+      node.__amiyaScaleBaseY = baseY;
+      node.__amiyaScaleMul = scaleMul;
+      node.__amiyaScaleHooked = true;
+
+      Object.defineProperty(node, 'scale', {
+        configurable: true,
+        get: function () { return proxy; },
+        set: function (v) {
+          try {
+            origScale.x = baseX * node.__amiyaScaleMul;
+            origScale.y = baseY * node.__amiyaScaleMul;
+          } catch (e) {}
+        }
+      });
+
+      origScale.x = baseX * scaleMul;
+      origScale.y = baseY * scaleMul;
     } catch (e) {}
   }
 
@@ -268,10 +311,10 @@
       if (stg) {
         walk(stg, function (c) {
           try {
-            if (c.__amiyaScaleApplied && typeof c.__origScaleX === 'number' && c.scale) {
-              c.scale.x = c.__origScaleX;
-              c.scale.y = c.__origScaleY;
-              c.__amiyaScaleApplied = false;
+            if (c.__amiyaScaleHooked && c.__amiyaScaleOrig) {
+              c.__amiyaScaleMul = 1.0;
+              c.__amiyaScaleOrig.x = c.__amiyaScaleBaseX;
+              c.__amiyaScaleOrig.y = c.__amiyaScaleBaseY;
             }
           } catch (e) {}
           return false;
@@ -327,20 +370,11 @@
 
       if (!n.__amiyaHidden) {
         try {
-          if (name === 'bodyWin') {
-            // bodyWin は visible を保持（win 検知のため）、renderable で非表示
-            Object.defineProperty(n, 'renderable', {
-              configurable: true,
-              get: function () { return false; },
-              set: function (v) {}
-            });
-          } else {
-            Object.defineProperty(n, 'visible', {
-              configurable: true,
-              get: function () { return false; },
-              set: function (v) {}
-            });
-          }
+          Object.defineProperty(n, 'renderable', {
+            configurable: true,
+            get: function () { return false; },
+            set: function (v) {}
+          });
           n.__amiyaHidden = true;
         } catch (e) {}
       }
@@ -349,7 +383,7 @@
     });
   }
 
-  // ===== KTX2 =====
+  // ===== KTX2 判定/ロード =====
   function isKtx2Url(url) {
     if (!url) return false;
     var s = String(url);
@@ -742,29 +776,6 @@
         set: function (v) {}
       });
     } catch (e) {}
-
-    // ===== bodyIdle の visible 動的制御（win 検知対応） =====
-    if (name === 'bodyIdle') {
-      try {
-        Object.defineProperty(node, 'visible', {
-          configurable: true,
-          get: function () {
-            try {
-              var pp = window.__player;
-              if (!pp) return true;
-              var br = find(pp, 'bodyRunning');
-              var dm = find(pp, 'deathMiddleLayer');
-              if (br && br.visible) return false;
-              if (dm && dm.visible) return false;
-              // win 中は bodyWin が visible だが idle は表示（上に bodyWin が重なる）
-              return true;
-            } catch (e) { return true; }
-          },
-          set: function (v) {}
-        });
-      } catch (e) {}
-    }
-
     ensureTextureHooked(node);
     try { Object.defineProperty(node, 'update', { configurable: true, value: function () {} }); } catch (e) {}
     try { Object.defineProperty(node, 'play', { configurable: true, value: function () { return this; } }); } catch (e) {}
@@ -792,7 +803,8 @@
     } catch (e) {}
   }
 
-  // ===== アニメーション別オフセット =====
+  // ===== アニメーション別オフセット適用 =====
+  // name: SHEETS のキー（bodyIdle / bodyRunning / deathMiddleLayer / dieIdle）
   function applyOffset(node, name) {
     if (!node) return;
     if (typeof node.__origY !== 'number') { node.__origY = node.y; }
@@ -851,7 +863,7 @@
     node.__ownTextures = ownTextures;
     node.__amiyaFrame = 0;
     applyOffset(node, name);
-    applyScale(node, SHEETS[name].scale || 1.0);
+    hookScale(node, SHEETS[name].scale || 1.0);
 
     if (!st) {
       st = {
@@ -921,7 +933,7 @@
       node.__ownTextures = ownTextures;
       node.__amiyaFrame = 0;
       applyOffset(node, name);
-      applyScale(node, SHEETS[name].scale || 1.0);
+      hookScale(node, SHEETS[name].scale || 1.0);
 
       var st = {
         node: node,
@@ -982,29 +994,8 @@
             return;
           }
         }
-
         if (foundP && isAlive(foundP)) {
           hideNodes(foundP);
-
-          // ===== win 検知 → 再注入（rewrite） =====
-          var bw = find(foundP, 'bodyWin');
-          var winVisible = !!(bw && bw.visible);
-          if (winVisible && !window.__avatarWinHandled) {
-            window.__avatarWinHandled = true;
-            try {
-              var reState = injectAll(foundP, sources);
-              if (Object.keys(reState.nodes).length > 0) {
-                injectState.alive = false;
-                injectState = reState;
-                window.__amiyaInject = injectState;
-                window.__player = foundP;
-                console.log('[xmiIOL avatar] win detected -> re-inject');
-              }
-            } catch (e) { console.error('win re-inject error:', e); }
-          } else if (!winVisible && window.__avatarWinHandled) {
-            window.__avatarWinHandled = false;
-          }
-
           for (var name in SHEETS) {
             var st = injectState.nodes[name];
             if (!st || !isAlive(st.node) || !isInContainer(st.node, foundP)) {
@@ -1055,7 +1046,7 @@
           if (node.visible) {
             if (st.dieStage === 'die') {
               applyOffset(node, 'deathMiddleLayer');
-              applyScale(node, st.scale || 1.0);
+              hookScale(node, st.scale || 1.0);
               st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
               frameIdx = Math.floor(st.frameIndex);
               if (frameIdx >= st.frames) frameIdx = st.frames - 1;
@@ -1064,7 +1055,7 @@
               if (st.frameIndex >= st.frames) { st.dieStage = 'idle'; st.frameIndex = 0; }
             } else {
               applyOffset(node, 'dieIdle');
-              applyScale(node, st.idleScale || 1.0);
+              hookScale(node, st.idleScale || 1.0);
               st.frameIndex = (st.frameIndex + dt * FPS) % st.idleFrames;
               frameIdx = Math.floor(st.frameIndex);
               if (frameIdx >= st.idleFrames) frameIdx = st.idleFrames - 1;
@@ -1073,14 +1064,14 @@
             }
           } else {
             applyOffset(node, 'deathMiddleLayer');
-            applyScale(node, st.scale || 1.0);
+            hookScale(node, st.scale || 1.0);
             if (st.dieStage !== 'die') { st.dieStage = 'die'; st.frameIndex = 0; }
             frameIdx = 0;
             tex = st.textures[0];
           }
         } else {
           applyOffset(node, name);
-          applyScale(node, st.scale || 1.0);
+          hookScale(node, st.scale || 1.0);
           st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
           frameIdx = Math.floor(st.frameIndex);
           if (frameIdx >= st.frames) frameIdx = st.frames - 1;
@@ -1111,7 +1102,6 @@
         window.__player = p;
         injectState = newState;
         window.__amiyaInject = injectState;
-        window.__avatarWinHandled = false;
         nickname = getMyPlayerName();
         updatePlayerNameDisplay();
         lastT = performance.now();
@@ -1128,7 +1118,6 @@
     if (injectState) { try { injectState.alive = false; } catch (e) {} injectState = null; }
     if (avatarLoop) { try { cancelAnimationFrame(avatarLoop); } catch (e) {} avatarLoop = null; }
     if (window.__amiyaInject) { try { window.__amiyaInject.alive = false; } catch (e) {} window.__amiyaInject = null; }
-    window.__avatarWinHandled = false;
     window.__nameBoostStop = function () {
       nickname = null;
       resetNameOffsets();

@@ -1,17 +1,17 @@
-idle: Exusiai_Alter/Exusiai_Alter_idle.png
+idle: Exusiai_Alter/Exusiai_Alter_relax.png
 idle_frame: 148
-idle_Scale: 3.5
+idle_Scale: 1.75
 
-walk: Exusiai_Alter/Exusiai_Alter_walk.png
+walk: Exusiai_Alter/Exusiai_Alter_move.png
 walk_frame: 61
-walk_Scale: 3.5
+walk_Scale: 1.75
 
-die: Exusiai_Alter/Exusiai_Alter_Die.png
+die: Exusiai_Alter/Exusiai_Alter_die.png
 die_frame: 28
-die_Scale: 3.5
+die_Scale: 1.75
 
 die_idle: Exusiai_Alter/Exusiai_Alter_sleep.png
 die_idle_frame: 85
-die_idle_Scale: 3.5
+die_idle_Scale: 1.75
 
 Name_Height: -80

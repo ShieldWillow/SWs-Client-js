@@ -276,18 +276,195 @@
     } catch (e) {}
   }
 
+  // ===== KTX2 判定/ロード =====
+  function isKtx2Url(url) {
+    if (!url) return false;
+    var s = String(url);
+    try {
+      var path = s.split('?')[0].split('#')[0];
+      return /\.ktx2$/i.test(path);
+    } catch (e) {
+      return /\.ktx2(\?|#|$)/i.test(s);
+    }
+  }
+
+  function extractBaseTextureFromResult(result) {
+    if (!result) return null;
+    // Pixi v8: { texture, bases }
+    if (result.bases && result.bases[0]) return result.bases[0];
+    if (result.texture && result.texture.baseTexture) return result.texture.baseTexture;
+    // Pixi v6/v7: CompressedTexture の配列
+    if (Array.isArray(result)) {
+      for (var i = 0; i < result.length; i++) {
+        var t = result[i];
+        if (t && t.baseTexture) return t.baseTexture;
+        if (t && typeof t.width === 'number' && typeof t.height === 'number') return t;
+      }
+      return null;
+    }
+    // 単一 Texture
+    if (result.baseTexture) return result.baseTexture;
+    // BaseTexture そのもの
+    if (typeof result.width === 'number' && typeof result.height === 'number') return result;
+    return null;
+  }
+
+  function validateKtx2BaseTexture(bt) {
+    if (!bt) throw new Error('KTX2 ロード結果に BaseTexture がありません');
+    var w = bt.width, h = bt.height;
+    if (w !== SHEET_W || h !== SHEET_H) {
+      throw new Error('KTX2 サイズ不一致: ' + w + 'x' + h +
+                      ' (期待: ' + SHEET_W + 'x' + SHEET_H + ')');
+    }
+    return bt;
+  }
+
+  function loadKtx2BaseTexture(url) {
+    var PIXI = window.PIXI;
+    if (!PIXI) return Promise.reject(new Error('PIXI が見つかりません'));
+
+    function processResult(result) {
+      return validateKtx2BaseTexture(extractBaseTextureFromResult(result));
+    }
+
+    var attempts = [];
+
+    // 1) PIXI.KTX2Loader（v7 / v8 静的ローダー）
+    if (PIXI.KTX2Loader && typeof PIXI.KTX2Loader.load === 'function') {
+      attempts.push(function () {
+        return Promise.resolve(PIXI.KTX2Loader.load(url)).then(processResult);
+      });
+    }
+    // 2) PIXI.Assets（v8）
+    if (PIXI.Assets && typeof PIXI.Assets.load === 'function') {
+      attempts.push(function () {
+        return Promise.resolve(PIXI.Assets.load(url)).then(processResult);
+      });
+    }
+    // 3) PIXI.Loader（v6/v7）
+    if (PIXI.Loader) {
+      attempts.push(function () {
+        return new Promise(function (resolve, reject) {
+          try {
+            var loader = PIXI.Loader.shared || new PIXI.Loader();
+            loader.add(url);
+            loader.load(function (l, resources) {
+              try {
+                var res = resources[url];
+                if (res && res.texture) {
+                  resolve(validateKtx2BaseTexture(res.texture.baseTexture));
+                } else if (res && res.textures && res.textures[0]) {
+                  resolve(validateKtx2BaseTexture(res.textures[0].baseTexture));
+                } else if (res && res.data) {
+                  // 稀に生データのみ
+                  reject(new Error('Loader が texture を返しませんでした'));
+                } else {
+                  reject(new Error('Loader が該当 URL を解決できませんでした'));
+                }
+              } catch (e) { reject(e); }
+            });
+            if (loader.onError && typeof loader.onError.add === 'function') {
+              loader.onError.add(function (err) { reject(err); });
+            }
+          } catch (e) { reject(e); }
+        });
+      });
+    }
+
+    if (attempts.length === 0) {
+      return Promise.reject(new Error('利用可能な KTX2 ローダーがありません (PIXI.KTX2Loader / PIXI.Assets / PIXI.Loader)'));
+    }
+
+    return new Promise(function (resolve, reject) {
+      var i = 0;
+      var lastErr = null;
+      function next() {
+        if (i >= attempts.length) {
+          reject(new Error('KTX2 ロード失敗: ' + (lastErr && lastErr.message ? lastErr.message : 'unknown')));
+          return;
+        }
+        var idx = i++;
+        attempts[idx]().then(resolve).catch(function (err) {
+          lastErr = err;
+          console.warn('[xmiIOL avatar] KTX2 ローダー試行 #' + idx + ' 失敗:', err);
+          next();
+        });
+      }
+      next();
+    });
+  }
+
+  // ===== 画像ロード（Image で確実にデコードしてから createImageBitmap） =====
   function loadBitmap(url) {
     return fetch(url).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.blob();
     }).then(function (blob) {
-      return createImageBitmap(blob);
-    }).then(function (bmp) {
-      if (bmp.width !== SHEET_W || bmp.height !== SHEET_H) {
-        try { if (typeof bmp.close === 'function') bmp.close(); } catch (e) {}
-        throw new Error('画像は ' + SHEET_W + 'x' + SHEET_H + ' のみ対応 (' + bmp.width + 'x' + bmp.height + ')');
-      }
-      return bmp;
+      return new Promise(function (resolve, reject) {
+        var objectUrl = null;
+        try { objectUrl = URL.createObjectURL(blob); }
+        catch (e) { reject(e); return; }
+
+        var img = new Image();
+        var cleanup = function () {
+          try { if (objectUrl) URL.revokeObjectURL(objectUrl); } catch (e) {}
+          objectUrl = null;
+        };
+
+        img.onload = function () {
+          try {
+            var w = img.naturalWidth || img.width || 0;
+            var h = img.naturalHeight || img.height || 0;
+            if (w !== SHEET_W || h !== SHEET_H) {
+              cleanup();
+              reject(new Error('画像は ' + SHEET_W + 'x' + SHEET_H + ' のみ対応 (' + w + 'x' + h + ')'));
+              return;
+            }
+            var makeBmp = (typeof createImageBitmap === 'function')
+              ? createImageBitmap(img)
+              : Promise.reject(new Error('createImageBitmap 非対応'));
+
+            makeBmp.then(function (bmp) {
+              if (!bmp || bmp.width !== SHEET_W || bmp.height !== SHEET_H) {
+                cleanup();
+                if (bmp && typeof bmp.close === 'function') {
+                  try { bmp.close(); } catch (e) {}
+                }
+                reject(new Error('createImageBitmap が ' +
+                  (bmp ? bmp.width + 'x' + bmp.height : 'null') + ' を返しました'));
+                return;
+              }
+              cleanup();
+              resolve(bmp);
+            }).catch(function (err) {
+              cleanup();
+              reject(new Error('createImageBitmap 失敗: ' + (err && err.message ? err.message : err)));
+            });
+          } catch (e) {
+            cleanup();
+            reject(e);
+          }
+        };
+
+        img.onerror = function () {
+          cleanup();
+          reject(new Error('画像のデコードに失敗'));
+        };
+
+        img.src = objectUrl;
+      });
+    });
+  }
+
+  // 統一ローダ: { type: 'bitmap', data: ImageBitmap } または { type: 'baseTexture', data: BaseTexture }
+  function loadSpriteSource(url) {
+    if (isKtx2Url(url)) {
+      return loadKtx2BaseTexture(url).then(function (bt) {
+        return { type: 'baseTexture', data: bt };
+      });
+    }
+    return loadBitmap(url).then(function (bmp) {
+      return { type: 'bitmap', data: bmp };
     });
   }
 
@@ -308,7 +485,7 @@
   }
 
   function forceFrame(tex, frameIdx) {
-    if (frameIdx < 0 || frameIdx >= MAX_FRAMES) frameIdx = frameIdx % MAX_FRAMES;
+    if (frameIdx < 0 || frameIdx >= MAX_FRAMES) frameIdx = ((frameIdx % MAX_FRAMES) + MAX_FRAMES) % MAX_FRAMES;
     var col = frameIdx % COLS;
     var row = Math.floor(frameIdx / COLS);
     var x = col * FRAME_W, y = row * FRAME_H;
@@ -428,23 +605,44 @@
     return null;
   }
 
-  function buildOwnTextures(node, bmp, frames) {
+  // source: { type: 'bitmap'|'baseTexture', data: ImageBitmap|BaseTexture }
+  function buildOwnTextures(node, source, frames) {
     if (!node || !node.textures || !node.textures[0]) {
       console.warn('[xmiIOL avatar] node.textures[0] missing');
+      return null;
+    }
+    if (!source || !source.type) {
+      console.warn('[xmiIOL avatar] buildOwnTextures: invalid source');
       return null;
     }
     if (typeof frames !== 'number' || frames <= 0) frames = 1;
     if (frames > MAX_FRAMES) frames = MAX_FRAMES;
 
     var template = node.textures[0];
-    var origBt = template.baseTexture;
-    if (!origBt) {
-      console.warn('[xmiIOL avatar] template.baseTexture missing');
-      return null;
-    }
+    var bt = null;
 
-    var bt = makeOwnBaseTexture(origBt, bmp);
-    if (!bt) {
+    if (source.type === 'baseTexture') {
+      bt = source.data;
+      if (!bt) {
+        console.warn('[xmiIOL avatar] buildOwnTextures: empty baseTexture source');
+        return null;
+      }
+      // 念のため検証
+      if (bt.width !== SHEET_W || bt.height !== SHEET_H) {
+        console.error('[xmiIOL avatar] KTX2 BaseTexture サイズ不一致: ' +
+                      bt.width + 'x' + bt.height + ' (期待: ' + SHEET_W + 'x' + SHEET_H + ')');
+        return null;
+      }
+    } else if (source.type === 'bitmap') {
+      var origBt = template.baseTexture;
+      if (!origBt) {
+        console.warn('[xmiIOL avatar] template.baseTexture missing');
+        return null;
+      }
+      bt = makeOwnBaseTexture(origBt, source.data);
+      if (!bt) return null;
+    } else {
+      console.warn('[xmiIOL avatar] buildOwnTextures: unknown source.type: ' + source.type);
       return null;
     }
 
@@ -513,6 +711,7 @@
       var row = Math.floor(frameIdx / COLS);
       var bt = tex.baseTexture;
       var btW = bt.width, btH = bt.height;
+      if (!btW || !btH) return;
       var fx = col * FRAME_W, fy = row * FRAME_H;
       var u0 = fx / btW, v0 = fy / btH;
       var u1 = (fx + FRAME_W) / btW, v1 = (fy + FRAME_H) / btH;
@@ -556,15 +755,15 @@
     } catch (e) {}
   }
 
-  function injectNode(pp, name, st, bitmaps) {
+  function injectNode(pp, name, st, sources) {
     var node = find(pp, name);
     if (!node) return null;
-    if (!bitmaps[name]) return null;
+    if (!sources[name]) return null;
 
     var frames = SHEETS[name].frames;
     if (frames > MAX_FRAMES) frames = MAX_FRAMES;
 
-    var ownTextures = buildOwnTextures(node, bitmaps[name], frames);
+    var ownTextures = buildOwnTextures(node, sources[name], frames);
     if (!ownTextures) return null;
 
     try { node.__origTextures = node.textures; } catch (e) {}
@@ -591,10 +790,10 @@
       st.frameIndex = 0;
       st.scale = SHEETS[name].scale || 1.0;
     }
-    if (name === 'deathMiddleLayer' && bitmaps.dieIdle && DIE_IDLE) {
+    if (name === 'deathMiddleLayer' && sources.dieIdle && DIE_IDLE) {
       var idleFrames = DIE_IDLE.frames;
       if (idleFrames > MAX_FRAMES) idleFrames = MAX_FRAMES;
-      var idleTextures = buildOwnTextures(node, bitmaps.dieIdle, idleFrames);
+      var idleTextures = buildOwnTextures(node, sources.dieIdle, idleFrames);
       if (idleTextures) {
         st.idleTextures = idleTextures;
         st.idleFrames = idleFrames;
@@ -605,17 +804,17 @@
     return st;
   }
 
-  function injectAll(pp, bitmaps) {
-    var state = { alive: true, nodes: {}, bitmaps: bitmaps };
+  function injectAll(pp, sources) {
+    var state = { alive: true, nodes: {}, sources: sources };
 
     var prebuilt = [];
     for (var name in SHEETS) {
       var node = find(pp, name);
-      if (!node || !bitmaps[name]) continue;
+      if (!node || !sources[name]) continue;
       if (!node.textures || !node.textures[0]) continue;
       var frames = SHEETS[name].frames;
       if (frames > MAX_FRAMES) frames = MAX_FRAMES;
-      var textures = buildOwnTextures(node, bitmaps[name], frames);
+      var textures = buildOwnTextures(node, sources[name], frames);
       if (!textures) {
         console.error('[xmiIOL avatar] Pre-build failed for ' + name + '. Aborting.');
         return state;
@@ -654,10 +853,10 @@
         scale: SHEETS[name].scale || 1.0
       };
 
-      if (name === 'deathMiddleLayer' && bitmaps.dieIdle && DIE_IDLE) {
+      if (name === 'deathMiddleLayer' && sources.dieIdle && DIE_IDLE) {
         var idleFrames = DIE_IDLE.frames;
         if (idleFrames > MAX_FRAMES) idleFrames = MAX_FRAMES;
-        var idleTextures = buildOwnTextures(node, bitmaps.dieIdle, idleFrames);
+        var idleTextures = buildOwnTextures(node, sources.dieIdle, idleFrames);
         if (idleTextures) {
           st.idleTextures = idleTextures;
           st.idleFrames = idleFrames;
@@ -681,7 +880,7 @@
     });
   }
 
-  function startInjectLoop(bitmaps) {
+  function startInjectLoop(sources) {
     if (avatarLoop) { try { cancelAnimationFrame(avatarLoop); } catch (e) {} avatarLoop = null; }
 
     var lastT = performance.now();
@@ -693,7 +892,7 @@
         var foundP = findMyCharacter(stage);
         if (foundP && foundP !== window.__player) {
           if (readyForInject(foundP)) {
-            var newState = injectAll(foundP, bitmaps);
+            var newState = injectAll(foundP, sources);
             if (Object.keys(newState.nodes).length > 0) {
               window.__player = foundP;
               injectState.alive = false;
@@ -710,7 +909,7 @@
           for (var name in SHEETS) {
             var st = injectState.nodes[name];
             if (!st || !isAlive(st.node) || !isInContainer(st.node, foundP)) {
-              var newSt = injectNode(foundP, name, st || null, bitmaps);
+              var newSt = injectNode(foundP, name, st || null, sources);
               if (newSt) injectState.nodes[name] = newSt;
             }
           }
@@ -800,7 +999,7 @@
         var p = findMyCharacter(stage0);
         if (!p || !readyForInject(p)) { avatarLoop = requestAnimationFrame(tryStart); return; }
 
-        var newState = injectAll(p, bitmaps);
+        var newState = injectAll(p, sources);
         if (Object.keys(newState.nodes).length === 0) {
           setTimeout(function () {
             avatarLoop = requestAnimationFrame(tryStart);
@@ -942,11 +1141,11 @@
       return;
     }
 
-    var bitmaps = {};
+    var sources = {};
     var failed = [];
     Promise.all(keys.map(function (k) {
-      return loadBitmap(fileMap[k]).then(function (bmp) {
-        bitmaps[k] = bmp;
+      return loadSpriteSource(fileMap[k]).then(function (src) {
+        sources[k] = src;
       }).catch(function (e) {
         failed.push(k + ': ' + (e && e.message ? e.message : e));
       });
@@ -956,9 +1155,9 @@
       } else {
         statusEl.textContent = 'プロファイル「' + (profile.title || '') + '」を適用しました';
       }
-      window.__amiyaBitmaps = bitmaps;
-      if (Object.keys(bitmaps).length > 0) {
-        startInjectLoop(bitmaps);
+      window.__amiyaBitmaps = sources;
+      if (Object.keys(sources).length > 0) {
+        startInjectLoop(sources);
       }
     });
   }
@@ -1274,9 +1473,11 @@
     getProfiles: function () { return profiles; },
     loadProfiles: loadProfiles,
     getMyPlayerName: getMyPlayerName,
+    isKtx2Url: isKtx2Url,
+    loadKtx2BaseTexture: loadKtx2BaseTexture,
+    loadSpriteSource: loadSpriteSource,
     panel: panel,
     destroy: destroyAll,
-    // 追加: 仕様情報
     spec: {
       sheetWidth: SHEET_W,
       sheetHeight: SHEET_H,

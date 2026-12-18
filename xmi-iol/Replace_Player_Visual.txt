@@ -247,9 +247,6 @@
   }
 
   // ===== scale（昔の applyScale ベース・符号は触らない） =====
-  // 注入ノードの scale だけを乗算で上書きする。
-  // 親コンテナ（character_<name>）が scale.x = -1 で向き反転しても、
-  // 注入ノードは自分の scale を掛けるだけなので親の反転は継承される。
   function applyScale(node, scale) {
     if (!node || !node.scale) return;
     if (typeof node.__origScaleX !== 'number') {
@@ -330,11 +327,20 @@
 
       if (!n.__amiyaHidden) {
         try {
-          Object.defineProperty(n, 'visible', {
-            configurable: true,
-            get: function () { return false; },
-            set: function (v) {}
-          });
+          if (name === 'bodyWin') {
+            // bodyWin は visible を保持（win 検知のため）、renderable で非表示
+            Object.defineProperty(n, 'renderable', {
+              configurable: true,
+              get: function () { return false; },
+              set: function (v) {}
+            });
+          } else {
+            Object.defineProperty(n, 'visible', {
+              configurable: true,
+              get: function () { return false; },
+              set: function (v) {}
+            });
+          }
           n.__amiyaHidden = true;
         } catch (e) {}
       }
@@ -736,6 +742,29 @@
         set: function (v) {}
       });
     } catch (e) {}
+
+    // ===== bodyIdle の visible 動的制御（win 検知対応） =====
+    if (name === 'bodyIdle') {
+      try {
+        Object.defineProperty(node, 'visible', {
+          configurable: true,
+          get: function () {
+            try {
+              var pp = window.__player;
+              if (!pp) return true;
+              var br = find(pp, 'bodyRunning');
+              var dm = find(pp, 'deathMiddleLayer');
+              if (br && br.visible) return false;
+              if (dm && dm.visible) return false;
+              // win 中は bodyWin が visible だが idle は表示（上に bodyWin が重なる）
+              return true;
+            } catch (e) { return true; }
+          },
+          set: function (v) {}
+        });
+      } catch (e) {}
+    }
+
     ensureTextureHooked(node);
     try { Object.defineProperty(node, 'update', { configurable: true, value: function () {} }); } catch (e) {}
     try { Object.defineProperty(node, 'play', { configurable: true, value: function () { return this; } }); } catch (e) {}
@@ -953,8 +982,29 @@
             return;
           }
         }
+
         if (foundP && isAlive(foundP)) {
           hideNodes(foundP);
+
+          // ===== win 検知 → 再注入（rewrite） =====
+          var bw = find(foundP, 'bodyWin');
+          var winVisible = !!(bw && bw.visible);
+          if (winVisible && !window.__avatarWinHandled) {
+            window.__avatarWinHandled = true;
+            try {
+              var reState = injectAll(foundP, sources);
+              if (Object.keys(reState.nodes).length > 0) {
+                injectState.alive = false;
+                injectState = reState;
+                window.__amiyaInject = injectState;
+                window.__player = foundP;
+                console.log('[xmiIOL avatar] win detected -> re-inject');
+              }
+            } catch (e) { console.error('win re-inject error:', e); }
+          } else if (!winVisible && window.__avatarWinHandled) {
+            window.__avatarWinHandled = false;
+          }
+
           for (var name in SHEETS) {
             var st = injectState.nodes[name];
             if (!st || !isAlive(st.node) || !isInContainer(st.node, foundP)) {
@@ -1061,6 +1111,7 @@
         window.__player = p;
         injectState = newState;
         window.__amiyaInject = injectState;
+        window.__avatarWinHandled = false;
         nickname = getMyPlayerName();
         updatePlayerNameDisplay();
         lastT = performance.now();
@@ -1077,6 +1128,7 @@
     if (injectState) { try { injectState.alive = false; } catch (e) {} injectState = null; }
     if (avatarLoop) { try { cancelAnimationFrame(avatarLoop); } catch (e) {} avatarLoop = null; }
     if (window.__amiyaInject) { try { window.__amiyaInject.alive = false; } catch (e) {} window.__amiyaInject = null; }
+    window.__avatarWinHandled = false;
     window.__nameBoostStop = function () {
       nickname = null;
       resetNameOffsets();

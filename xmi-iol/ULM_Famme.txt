@@ -1,0 +1,532 @@
+<link id="xmiIOLFont" rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap">
+
+<div class="root" id="xmiIOLVideoPanel">
+  <div class="island">
+    <div class="row">
+      <span class="row-label">動画オーバーレイ</span>
+      <span class="status" id="xmiIOLVideoStatus">停止中</span>
+    </div>
+    <button class="glass-btn-primary" id="xmiIOLVideoSummon">召喚</button>
+  </div>
+
+  <div class="island">
+    <div class="row">
+      <span class="row-label">同時表示数</span>
+      <span class="status" id="xmiIOLVideoCountVal">1</span>
+    </div>
+    <div class="row" style="gap:8px;">
+      <div class="slider-wrap">
+        <div class="slider-track"></div>
+        <div class="slider-fill" id="xmiIOLVideoCountFill" style="width:2%;"></div>
+        <input class="slider-input" id="xmiIOLVideoCount" type="range" min="1" max="50" step="1" value="1">
+      </div>
+    </div>
+  </div>
+
+  <div class="island">
+    <div class="row">
+      <span class="row-label">DurationTime（秒）</span>
+    </div>
+    <div class="row" style="justify-content:flex-start;gap:6px;">
+      <input class="glass-num" id="xmiIOLVideoDuration" type="number" value="10" step="0.1" min="0.1" max="600" style="text-align:right;">
+      <span class="row-label" style="font-size:11px;">秒（小数可）</span>
+    </div>
+    <div class="row-label" style="font-size:11px;">0.1 〜 600 秒</div>
+  </div>
+
+  <div class="island">
+    <div class="row">
+      <span class="row-label">移動速度（px/秒）</span>
+      <span class="status" id="xmiIOLVideoSpeedVal">20</span>
+    </div>
+    <div class="row" style="gap:8px;">
+      <div class="slider-wrap">
+        <div class="slider-track"></div>
+        <div class="slider-fill" id="xmiIOLVideoSpeedFill" style="width:20%;"></div>
+        <input class="slider-input" id="xmiIOLVideoSpeed" type="range" min="1" max="100" step="1" value="20">
+      </div>
+      <button class="glass-btn" id="xmiIOLVideoSpeedReset">デフォルト</button>
+    </div>
+    <div class="row-label" style="font-size:11px;">デフォルト 20 px/秒</div>
+  </div>
+</div>
+
+<style id="xmiIOLVideoStyle">
+#xmiIOLVideoPanel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  font-size: 12px;
+  color: #1e293b;
+  font-family: "Zen Kurenaido", system-ui, sans-serif;
+  position: fixed;
+  right: 12px;
+  bottom: 76px;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  z-index: 101;
+}
+#xmiIOLVideoPanel .island {
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.38);
+  border: 1px solid rgba(30, 41, 59, 0.14);
+  backdrop-filter: blur(2px) saturate(100%);
+  -webkit-backdrop-filter: blur(2px) saturate(100%);
+  padding: 8px 10px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#xmiIOLVideoPanel .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+#xmiIOLVideoPanel .row-label {
+  font-size: 12px;
+  color: #475569;
+  letter-spacing: 0.02em;
+}
+#xmiIOLVideoPanel .status {
+  font-size: 11px;
+  color: #0369a1;
+  letter-spacing: 0.03em;
+  font-weight: bold;
+}
+#xmiIOLVideoPanel .glass-btn {
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 5px 12px;
+  border: 1px solid rgba(30, 41, 59, 0.16);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(2px) saturate(100%);
+  -webkit-backdrop-filter: blur(2px) saturate(100%);
+  color: #1e293b;
+  font-family: "Zen Kurenaido", system-ui, sans-serif;
+  font-weight: bold;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background .2s, transform .1s;
+  outline: none;
+}
+#xmiIOLVideoPanel .glass-btn:hover { background: rgba(255, 255, 255, 0.75); }
+#xmiIOLVideoPanel .glass-btn:active { transform: scale(0.97); }
+#xmiIOLVideoPanel .glass-btn-primary {
+  width: 100%;
+  min-height: 32px;
+  padding: 8px 14px;
+  border: 1px solid rgba(30, 41, 59, 0.16);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(2px) saturate(100%);
+  -webkit-backdrop-filter: blur(2px) saturate(100%);
+  color: #0369a1;
+  font-family: "Zen Kurenaido", system-ui, sans-serif;
+  font-weight: bold;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background .2s, transform .1s;
+  outline: none;
+}
+#xmiIOLVideoPanel .glass-btn-primary:hover { background: rgba(255, 255, 255, 0.75); }
+#xmiIOLVideoPanel .glass-btn-primary:active { transform: scale(0.98); }
+#xmiIOLVideoPanel .glass-num {
+  width: 72px;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(30, 41, 59, 0.16);
+  background: rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(2px) saturate(100%);
+  -webkit-backdrop-filter: blur(2px) saturate(100%);
+  color: #1e293b;
+  font-size: 12px;
+  outline: none;
+  font-family: "Zen Kurenaido", system-ui, sans-serif;
+  text-align: right;
+}
+#xmiIOLVideoPanel .slider-wrap {
+  position: relative;
+  flex: 1;
+  height: 16px;
+  display: flex;
+  align-items: center;
+}
+#xmiIOLVideoPanel .slider-track {
+  position: absolute;
+  left: 0; right: 0;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(30, 41, 59, 0.12);
+}
+#xmiIOLVideoPanel .slider-fill {
+  position: absolute;
+  left: 0;
+  height: 4px;
+  border-radius: 2px;
+  background: #0369a1;
+}
+#xmiIOLVideoPanel .slider-input {
+  position: relative;
+  width: 100%;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  cursor: pointer;
+  z-index: 2;
+}
+#xmiIOLVideoLayer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 60px;
+  top: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 100;
+}
+#xmiIOLVideoLayer .xmiIOLVideoItem {
+  position: absolute;
+  bottom: 0;
+  height: auto;
+  max-height: 100%;
+  pointer-events: none;
+  will-change: transform;
+  transition: none;
+}
+</style>
+
+<script id="xmiIOLVideoScript">
+(function () {
+  "use strict";
+
+  if (window.__xmiIOLVideoInit) return;
+  window.__xmiIOLVideoInit = true;
+
+  const STATE_KEY = "__xmiIOLVideoState";
+  const state = window[STATE_KEY] || (window[STATE_KEY] = {
+    running: false,
+    count: 1,
+    duration: 10,
+    speed: 20,
+    items: [],
+    rafId: null,
+    loopTimers: [],
+    videoUrl: "https://www.dropbox.com/scl/fi/f4j2wqocsm5iwsmrzzcfi/femme_60fps_transparent_v2.webm?rlkey=dlrc7wdzzi3z76lnyio6gg2lm&st=t5beieen&raw=1",
+    layerEl: null,
+    avatarObserver: null,
+    avatarParentObserver: null,
+    avatarEl: null
+  });
+
+  function ensureLayer() {
+    if (state.layerEl && document.body.contains(state.layerEl)) return state.layerEl;
+    let el = document.getElementById("xmiIOLVideoLayer");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "xmiIOLVideoLayer";
+      document.body.appendChild(el);
+    }
+    state.layerEl = el;
+    return el;
+  }
+
+  function createVideoItem() {
+    const layer = ensureLayer();
+    const v = document.createElement("video");
+    v.className = "xmiIOLVideoItem";
+    v.src = state.videoUrl;
+    v.muted = true;
+    v.loop = true;
+    v.playsInline = true;
+    v.autoplay = true;
+    v.preload = "auto";
+    v.style.background = "transparent";
+    v.style.height = "120px";
+    layer.appendChild(v);
+    try { v.play().catch(function () {}); } catch (e) {}
+    return v;
+  }
+
+  function spawnItem(startX) {
+    const layer = ensureLayer();
+    const v = createVideoItem();
+    const rect = layer.getBoundingClientRect();
+    const width = v.getBoundingClientRect().width || 200;
+    const x = (typeof startX === "number") ? startX : rect.width + 8;
+    v.style.transform = "translateX(" + x + "px)";
+    const item = { el: v, x: x, width: width, alive: true };
+    state.items.push(item);
+    return item;
+  }
+
+  function tick(now) {
+    if (!state.running) return;
+    const speed = state.speed;
+    const lastTs = state._lastTs || now;
+    const elapsed = (now - lastTs) / 1000;
+    state._lastTs = now;
+    const leftBound = -400;
+
+    for (let i = state.items.length - 1; i >= 0; i--) {
+      const it = state.items[i];
+      if (!it.alive) continue;
+      it.x -= speed * elapsed;
+      it.el.style.transform = "translateX(" + it.x + "px)";
+
+      if (it.x + it.width < leftBound) {
+        it.alive = false;
+        if (it.el.parentNode) it.el.parentNode.removeChild(it.el);
+        state.items.splice(i, 1);
+
+        if (state.running) {
+          const timer = setTimeout(function () {
+            if (!state.running) return;
+            if (state.items.length < state.count) {
+              const layer = ensureLayer();
+              const rect = layer.getBoundingClientRect();
+              spawnItem(rect.width + 8);
+            }
+            const idx = state.loopTimers.indexOf(timer);
+            if (idx >= 0) state.loopTimers.splice(idx, 1);
+          }, 1000);
+          state.loopTimers.push(timer);
+        }
+      }
+    }
+
+    state.rafId = requestAnimationFrame(tick);
+  }
+
+  function start() {
+    if (state.running) return;
+    state.running = true;
+    state._lastTs = performance.now();
+    const layer = ensureLayer();
+    const rect = layer.getBoundingClientRect();
+    const count = Math.max(1, Math.min(50, state.count));
+    for (let i = 0; i < count; i++) {
+      spawnItem(rect.width + 8 + i * 140);
+    }
+    state.rafId = requestAnimationFrame(tick);
+    updateStatus("実行中");
+  }
+
+  function stop() {
+    state.running = false;
+    if (state.rafId) cancelAnimationFrame(state.rafId);
+    state.rafId = null;
+    state.loopTimers.forEach(function (t) { clearTimeout(t); });
+    state.loopTimers = [];
+    state.items.forEach(function (it) {
+      if (it.el && it.el.parentNode) it.el.parentNode.removeChild(it.el);
+    });
+    state.items = [];
+    updateStatus("停止中");
+  }
+
+  function updateStatus(text) {
+    const el = document.getElementById("xmiIOLVideoStatus");
+    if (el) el.textContent = text;
+  }
+
+  function syncUI() {
+    const countVal = document.getElementById("xmiIOLVideoCountVal");
+    const countFill = document.getElementById("xmiIOLVideoCountFill");
+    const countInput = document.getElementById("xmiIOLVideoCount");
+    if (countInput) countInput.value = state.count;
+    if (countVal) countVal.textContent = String(state.count);
+    if (countFill) {
+      const pct = ((state.count - 1) / (50 - 1)) * 100;
+      countFill.style.width = Math.max(2, pct) + "%";
+    }
+    const speedVal = document.getElementById("xmiIOLVideoSpeedVal");
+    const speedFill = document.getElementById("xmiIOLVideoSpeedFill");
+    const speedInput = document.getElementById("xmiIOLVideoSpeed");
+    if (speedInput) speedInput.value = state.speed;
+    if (speedVal) speedVal.textContent = String(state.speed);
+    if (speedFill) {
+      const pct = ((state.speed - 1) / (100 - 1)) * 100;
+      speedFill.style.width = Math.max(2, pct) + "%";
+    }
+    const durInput = document.getElementById("xmiIOLVideoDuration");
+    if (durInput) durInput.value = state.duration;
+  }
+
+  function bindUI() {
+    const summonBtn = document.getElementById("xmiIOLVideoSummon");
+    if (summonBtn) {
+      summonBtn.addEventListener("click", function () {
+        if (state.running) {
+          stop();
+          summonBtn.textContent = "召喚";
+        } else {
+          start();
+          summonBtn.textContent = "停止";
+        }
+      });
+    }
+
+    const countInput = document.getElementById("xmiIOLVideoCount");
+    if (countInput) {
+      countInput.addEventListener("input", function () {
+        let v = parseInt(countInput.value, 10);
+        if (isNaN(v)) v = 1;
+        v = Math.max(1, Math.min(50, v));
+        state.count = v;
+        const countVal = document.getElementById("xmiIOLVideoCountVal");
+        const countFill = document.getElementById("xmiIOLVideoCountFill");
+        if (countVal) countVal.textContent = String(v);
+        if (countFill) {
+          const pct = ((v - 1) / (50 - 1)) * 100;
+          countFill.style.width = Math.max(2, pct) + "%";
+        }
+        if (state.running) {
+          const layer = ensureLayer();
+          const rect = layer.getBoundingClientRect();
+          while (state.items.length < state.count) {
+            spawnItem(rect.width + 8 + state.items.length * 140);
+          }
+        }
+      });
+    }
+
+    const durInput = document.getElementById("xmiIOLVideoDuration");
+    if (durInput) {
+      durInput.addEventListener("change", function () {
+        let v = parseFloat(durInput.value);
+        if (isNaN(v)) v = 10;
+        v = Math.max(0.1, Math.min(600, v));
+        state.duration = v;
+        durInput.value = v;
+      });
+    }
+
+    const speedInput = document.getElementById("xmiIOLVideoSpeed");
+    if (speedInput) {
+      speedInput.addEventListener("input", function () {
+        let v = parseInt(speedInput.value, 10);
+        if (isNaN(v)) v = 20;
+        v = Math.max(1, Math.min(100, v));
+        state.speed = v;
+        const speedVal = document.getElementById("xmiIOLVideoSpeedVal");
+        const speedFill = document.getElementById("xmiIOLVideoSpeedFill");
+        if (speedVal) speedVal.textContent = String(v);
+        if (speedFill) {
+          const pct = ((v - 1) / (100 - 1)) * 100;
+          speedFill.style.width = Math.max(2, pct) + "%";
+        }
+      });
+    }
+
+    const resetBtn = document.getElementById("xmiIOLVideoSpeedReset");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", function () {
+        state.speed = 20;
+        syncUI();
+      });
+    }
+  }
+
+  function applyZIndex() {
+    const layer = ensureLayer();
+    const panel = document.getElementById("xmiIOLVideoPanel");
+    const avatar = document.querySelector(".avatar__AvatarContainer");
+    let baseZ = 100;
+
+    if (avatar) {
+      const cs = getComputedStyle(avatar);
+      const az = parseInt(cs.zIndex, 10);
+      if (!isNaN(az)) baseZ = Math.max(1, az - 1);
+    }
+    if (layer) layer.style.zIndex = String(Math.max(1, baseZ - 1));
+    if (panel) panel.style.zIndex = String(baseZ);
+  }
+
+  function setupAvatarObserver() {
+    const avatar = document.querySelector(".avatar__AvatarContainer");
+    if (!avatar) {
+      setTimeout(setupAvatarObserver, 500);
+      return;
+    }
+    if (state.avatarObserver) {
+      state.avatarObserver.disconnect();
+      state.avatarObserver = null;
+    }
+    state.avatarEl = avatar;
+    const obs = new MutationObserver(function () { applyZIndex(); });
+    obs.observe(avatar, { attributes: true, attributeFilter: ["style", "class"] });
+    state.avatarObserver = obs;
+
+    const parent = avatar.parentNode;
+    if (parent) {
+      if (state.avatarParentObserver) state.avatarParentObserver.disconnect();
+      const parentObs = new MutationObserver(function () {
+        const current = document.querySelector(".avatar__AvatarContainer");
+        if (!current) return;
+        if (current !== state.avatarEl) setupAvatarObserver();
+        applyZIndex();
+      });
+      parentObs.observe(parent, { childList: true, subtree: false });
+      state.avatarParentObserver = parentObs;
+    }
+    applyZIndex();
+  }
+
+  function adjustPosition() {
+    const bar = document.querySelector('[data-functional-selector="controller-bottom-bar"]');
+    const layer = ensureLayer();
+    const panel = document.getElementById("xmiIOLVideoPanel");
+    if (bar) {
+      const h = bar.getBoundingClientRect().height || 60;
+      if (layer) layer.style.bottom = (h + 2) + "px";
+      if (panel) panel.style.bottom = (h + 14) + "px";
+    } else {
+      if (layer) layer.style.bottom = "60px";
+      if (panel) panel.style.bottom = "76px";
+    }
+    applyZIndex();
+  }
+
+  function onCleanup() {
+    stop();
+    if (state.avatarObserver) { state.avatarObserver.disconnect(); state.avatarObserver = null; }
+    if (state.avatarParentObserver) { state.avatarParentObserver.disconnect(); state.avatarParentObserver = null; }
+    window.__xmiIOLVideoInit = false;
+    delete window[STATE_KEY];
+    ["xmiIOLVideoPanel", "xmiIOLVideoLayer", "xmiIOLVideoStyle", "xmiIOLVideoScript"]
+      .forEach(function (id) {
+        const el = document.getElementById(id);
+        if (el && el.parentNode) el.parentNode.removeChild(el);
+      });
+  }
+  window.__xmiIOLVideoCleanup = onCleanup;
+
+  function init() {
+    ensureLayer();
+    bindUI();
+    syncUI();
+    updateStatus("停止中");
+    setupAvatarObserver();
+    adjustPosition();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+
+  window.addEventListener("resize", adjustPosition);
+  setTimeout(adjustPosition, 500);
+})();
+</script>

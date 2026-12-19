@@ -15,6 +15,8 @@ theme_profiles:
     url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/theme/Arknights_01.yaml
   - title: Bocchi The Rock 01
     url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/theme/Bocchi_The_Rock_01.yaml
+  - title: Arknights 02
+    url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/theme/Arknights_02.yaml
 
 avatar_profiles:
   - title: Amiya

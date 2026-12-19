@@ -1185,6 +1185,7 @@
         st.idleTileH = idleBuilt.tileH;
         st.idleScale = getEffectiveScale(DIE_IDLE, sources.dieIdle);
         st.dieStage = 'die';
+        st.transitionLogged = false;
       }
     }
     return st;
@@ -1256,6 +1257,9 @@
           st.idleTileH = idleBuilt.tileH;
           st.idleScale = getEffectiveScale(DIE_IDLE, sources.dieIdle);
           st.dieStage = 'die';
+          st.transitionLogged = false;
+          console.log('[xmiIOL avatar] deathMiddleLayer idle ready (die=' +
+            frames + ', idle=' + idleFrames + ')');
         }
       }
 
@@ -1352,25 +1356,40 @@
         // ===== 死亡モーション：die→idle 遷移を正しく行うよう修正 =====
         if (name === 'deathMiddleLayer' && st.idleTextures) {
           if (node.visible) {
-            // 死亡アニメーション進行（die ステージはモジュロせず終端判定）
             if (st.dieStage === 'die') {
+              // die ステージはモジュロせず累積加算（終端判定を有効にする）
               st.frameIndex += dt * FPS;
               if (st.frameIndex >= st.frames) {
-                // die 終了 → idle へ遷移
+                // die 終了 → idle へ遷移（このフレームで idle[0] を表示）
                 st.dieStage = 'idle';
                 st.frameIndex = 0;
-              }
-            }
 
-            if (st.dieStage === 'die') {
-              curTileW = st.tileW;
-              curTileH = st.tileH;
-              applyOffset(node, 'deathMiddleLayer');
-              applyScale(node, st.scale || 1.0);
-              enforceScale(node, st.scale || 1.0);
-              frameIdx = Math.floor(st.frameIndex);
-              if (frameIdx >= st.frames) frameIdx = st.frames - 1;
-              tex = st.textures[frameIdx];
+                curTileW = st.idleTileW || st.tileW;
+                curTileH = st.idleTileH || st.tileH;
+                applyOffset(node, 'dieIdle');
+                applyScale(node, st.idleScale || 1.0);
+                enforceScale(node, st.idleScale || 1.0);
+                frameIdx = 0;
+                tex = st.idleTextures[0];
+                node.__amiyaFrame = 0;
+
+                if (!st.transitionLogged) {
+                  st.transitionLogged = true;
+                  console.log('[xmiIOL avatar] deathMiddleLayer: die → idle 遷移 (die=' +
+                    st.frames + ', idle=' + st.idleFrames + ')');
+                }
+              } else {
+                // die フレーム描画
+                curTileW = st.tileW;
+                curTileH = st.tileH;
+                applyOffset(node, 'deathMiddleLayer');
+                applyScale(node, st.scale || 1.0);
+                enforceScale(node, st.scale || 1.0);
+                frameIdx = Math.floor(st.frameIndex);
+                if (frameIdx >= st.frames) frameIdx = st.frames - 1;
+                tex = st.textures[frameIdx];
+                node.__amiyaFrame = frameIdx;
+              }
             } else {
               // idle ステージ（ループ）
               curTileW = st.idleTileW || st.tileW;
@@ -1382,16 +1401,17 @@
               frameIdx = Math.floor(st.frameIndex);
               if (frameIdx >= st.idleFrames) frameIdx = st.idleFrames - 1;
               tex = st.idleTextures[frameIdx];
+              node.__amiyaFrame = frameIdx;
             }
-            node.__amiyaFrame = frameIdx;
           } else {
-            // 非表示（死亡レイヤーオフ）：次回の死亡に備えてリセット
+            // 非表示：次回の死亡に備えてリセット
             curTileW = st.tileW;
             curTileH = st.tileH;
             applyOffset(node, 'deathMiddleLayer');
             applyScale(node, st.scale || 1.0);
             enforceScale(node, st.scale || 1.0);
             if (st.dieStage !== 'die') { st.dieStage = 'die'; st.frameIndex = 0; }
+            st.transitionLogged = false;
             frameIdx = 0;
             tex = st.textures[0];
             node.__amiyaFrame = 0;

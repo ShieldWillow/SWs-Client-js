@@ -809,21 +809,6 @@
     });
   }
 
-  // ===== ブラウザキャッシュを温めるためだけの fetch =====
-  function warmupFetchOnly(url) {
-    if (!url) return Promise.resolve(false);
-    return fetch(url, { cache: 'force-cache' }).then(function (res) {
-      if (!res.ok) return false;
-      return res.blob().then(function (blob) {
-        blob = null;
-        return true;
-      });
-    }).catch(function (err) {
-      console.warn('[xmiIOL avatar] warmup fetch 失敗: ' + url + ' / ' + (err && err.message ? err.message : err));
-      return false;
-    });
-  }
-
   // ===== スプライトシートの forceFrame =====
   function forceFrame(tex, frameIdx, tileW, tileH) {
     if (!tileW || !tileH) return false;
@@ -1312,28 +1297,6 @@
         }
       } catch (e) { console.error('reinject error: ' + e.message); }
 
-      // ===== die / die_idle の遅延ロード =====
-      try {
-        var stD = injectState && injectState.nodes && injectState.nodes.deathMiddleLayer;
-        var stNodeD = stD && stD.node;
-        if (stNodeD && !stNodeD._destroyed && stNodeD.visible) {
-          if (!injectState.sources.deathMiddleLayer || !injectState.sources.dieIdle) {
-            ensureDeathSourcesLoaded(injectState.sources).then(function () {
-              try {
-                var pp = window.__player;
-                if (pp && injectState && injectState.alive) {
-                  var st2 = injectState.nodes.deathMiddleLayer;
-                  if (st2) {
-                    var newSt = injectNode(pp, 'deathMiddleLayer', st2, injectState.sources);
-                    if (newSt) injectState.nodes.deathMiddleLayer = newSt;
-                  }
-                }
-              } catch (e) {}
-            });
-          }
-        }
-      } catch (e) {}
-
       nicknameTick++;
       if (nicknameTick >= 60) {
         nicknameTick = 0;
@@ -1618,36 +1581,12 @@
       return;
     }
 
-    var normalKeys = keys.filter(function (k) {
-      return k !== 'deathMiddleLayer' && k !== 'dieIdle';
-    });
-    var warmupKeys = keys.filter(function (k) {
-      return k === 'deathMiddleLayer' || k === 'dieIdle';
-    });
-
-    var warmupUrls = [];
-    warmupKeys.forEach(function (k) {
-      var url = fileMap[k];
-      if (!url) return;
-      var skipKtx2 = LOW_END_DEVICE &&
-        SHEETS[k] && Array.isArray(SHEETS[k].fallbacks) &&
-        SHEETS[k].fallbacks.length >= 2 && !!SHEETS[k].fallbacks[1];
-      if (!skipKtx2) warmupUrls.push(url);
-      if (isKtx2Url(url)) {
-        buildFallbackCandidates(url, k).forEach(function (c) { warmupUrls.push(c.url); });
-      }
-    });
-
-    var warmupPromise = Promise.all(warmupUrls.map(function (u) {
-      return warmupFetchOnly(u);
-    })).then(function (results) {
-      var okCount = results.filter(function (r) { return r; }).length;
-      console.log('[xmiIOL avatar] warmup 完了: ' + okCount + '/' + warmupUrls.length + ' 件');
-    });
-
+    // 全シート（idle / walk / die / die_idle）を起動時に通常ロード。
+    // 死亡時にモデルが破棄・再生成されても、sources が揃っているので
+    // injectAll / injectNode が即座に再注入できる。
     var sources = {};
     var failed = [];
-    Promise.all(normalKeys.map(function (k) {
+    Promise.all(keys.map(function (k) {
       return loadSpriteSource(fileMap[k], k).then(function (src) {
         sources[k] = src;
       }).catch(function (e) {
@@ -1664,46 +1603,7 @@
       if (Object.keys(sources).length > 0) {
         startInjectLoop(sources);
       }
-      return warmupPromise;
     });
-  }
-
-  // ===== die / die_idle の遅延ロード =====
-  var lateLoadPromise = null;
-  function ensureDeathSourcesLoaded(sources) {
-    var needKeys = [];
-    if (SHEETS.deathMiddleLayer && !sources.deathMiddleLayer) needKeys.push('deathMiddleLayer');
-    if (DIE_IDLE && !sources.dieIdle) needKeys.push('dieIdle');
-
-    if (needKeys.length === 0) {
-      return Promise.resolve(sources);
-    }
-
-    if (lateLoadPromise) return lateLoadPromise;
-
-    var fileMap = {};
-    if (SHEETS.deathMiddleLayer && !sources.deathMiddleLayer) {
-      fileMap.deathMiddleLayer = resolveUrl(SHEETS.deathMiddleLayer.file);
-    }
-    if (DIE_IDLE && !sources.dieIdle) {
-      fileMap.dieIdle = resolveUrl(DIE_IDLE.file);
-    }
-
-    lateLoadPromise = Promise.all(Object.keys(fileMap).map(function (k) {
-      return loadSpriteSource(fileMap[k], k).then(function (src) {
-        sources[k] = src;
-        console.log('[xmiIOL avatar] 遅延ロード成功: ' + k +
-          (src.url ? ' (' + src.url + ')' : '') +
-          ' (role=' + (src.role || 'main') + ')');
-      }).catch(function (e) {
-        console.warn('[xmiIOL avatar] 遅延ロード失敗: ' + k + ' / ' + (e && e.message ? e.message : e));
-      });
-    })).then(function () {
-      lateLoadPromise = null;
-      return sources;
-    });
-
-    return lateLoadPromise;
   }
 
   // ===== config.yaml =====
@@ -2021,7 +1921,6 @@
     isKtx2Url: isKtx2Url,
     loadKtx2BaseTexture: loadKtx2BaseTexture,
     loadSpriteSource: loadSpriteSource,
-    ensureDeathSourcesLoaded: ensureDeathSourcesLoaded,
     isLowEndDevice: function () { return LOW_END_DEVICE; },
     panel: panel,
     destroy: destroyAll,

@@ -21,7 +21,6 @@
 
     video: null,
     videoPromise: null,
-    objectUrl: null,
 
     canvas: null,
     ctx: null,
@@ -245,7 +244,7 @@
       return S.videoPromise;
     }
 
-    S.videoPromise = (async function () {
+    S.videoPromise = (function () {
       var video = document.createElement('video');
 
       video.muted = true;
@@ -253,32 +252,18 @@
       video.playsInline = true;
       video.preload = 'auto';
 
-      try {
-        /* Fetchは1回だけ */
-
-        var response = await fetch(S.videoUrl);
-
-        if (!response.ok) {
-          throw new Error('HTTP ' + response.status);
-        }
-
-        var blob = await response.blob();
-
-        if (S.destroyed) return null;
-
-        S.objectUrl = URL.createObjectURL(blob);
-        video.src = S.objectUrl;
-
-      } catch (e) {
-        console.error('[xmiIOL femme] Video fetch failed:', e);
-        throw e;
-      }
+      /*
+        Dropbox の raw=1 URL は CORS ヘッダを返さないことがあるため、
+        fetch で blob 化せず <video src> で直接再生する。
+        （crossOrigin を付けると CORS 必須になり逆に失敗しやすいので付けない）
+      */
+      video.src = S.videoUrl;
 
       video.load();
 
-      await new Promise(function (resolve, reject) {
+      return new Promise(function (resolve, reject) {
         if (video.readyState >= 2) {
-          resolve();
+          resolve(video);
           return;
         }
 
@@ -289,27 +274,26 @@
 
         function onLoaded() {
           cleanup();
-          resolve();
+          resolve(video);
         }
 
         function onError() {
           cleanup();
-          reject(new Error('Video decoding failed'));
+          reject(new Error('Video load failed'));
         }
 
         video.addEventListener('loadeddata', onLoaded);
         video.addEventListener('error', onError);
+      }).then(function (v) {
+        if (S.destroyed) {
+          v.removeAttribute('src');
+          v.load();
+          return null;
+        }
+
+        S.video = v;
+        return v;
       });
-
-      if (S.destroyed) {
-        video.removeAttribute('src');
-        video.load();
-        return null;
-      }
-
-      S.video = video;
-
-      return video;
     })();
 
     return S.videoPromise;
@@ -1044,11 +1028,6 @@
       S.video.removeAttribute('src');
       S.video.load();
       S.video = null;
-    }
-
-    if (S.objectUrl) {
-      URL.revokeObjectURL(S.objectUrl);
-      S.objectUrl = null;
     }
 
     if (S.layer && S.layer.parentNode) {

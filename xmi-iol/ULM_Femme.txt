@@ -14,6 +14,7 @@
     count: 1,
     duration: 10,
     speed: 50,
+    height: 120,
     random: false,
 
     items: [],
@@ -48,6 +49,9 @@
 
   var BAR_SELECTOR =
     '[data-functional-selector="controller-bottom-bar"]';
+
+  var WALKING_SELECTOR =
+    '[data-functional-selector="theme-wrapper-walking"]';
 
   /* ---------- フォント ---------- */
 
@@ -181,6 +185,12 @@
         transform: scale(.97);
       }
 
+      #FemmeOverviewRoot button:disabled {
+        opacity: .4;
+        cursor: not-allowed;
+        pointer-events: none;
+      }
+
       #FemmeOverviewRoot .primary {
         width: 100%;
         min-height: 34px;
@@ -188,15 +198,16 @@
         font-size: 13px;
       }
 
+      #FemmeOverviewRoot .danger {
+        width: 100%;
+        color: #b91c1c;
+        border-color: rgba(185,28,28,.35);
+      }
+
       #FemmeOverviewRoot .random-active {
         color: #0369a1;
         border-color: rgba(3,105,161,.4);
         background: rgba(224,242,254,.65);
-      }
-
-      #FemmeOverviewRoot .status {
-        color: #0369a1;
-        font-weight: bold;
       }
     `;
 
@@ -252,11 +263,6 @@
       video.playsInline = true;
       video.preload = 'auto';
 
-      /*
-        Dropbox の raw=1 URL は CORS ヘッダを返さないことがあるため、
-        fetch で blob 化せず <video src> で直接再生する。
-        （crossOrigin を付けると CORS 必須になり逆に失敗しやすいので付けない）
-      */
       video.src = S.videoUrl;
 
       video.load();
@@ -380,52 +386,60 @@
     };
   }
 
+  function lowerWalkingLayer() {
+    var kahootLayer = document.querySelector(WALKING_SELECTOR);
+    if (kahootLayer) {
+      kahootLayer.style.zIndex = '2';
+    }
+  }
+
   function adjustPosition() {
     if (S.destroyed) return;
 
     var layer = ensureLayer();
     var info = getVisibleBar();
 
+    lowerWalkingLayer();
+
     /* バーが存在しない・非表示ならオーバーレイも非表示 */
 
     if (!info) {
       layer.style.display = 'none';
+      setSummonEnabled(false);
+      if (S.random) setRandom(false);
       return;
     }
 
-    var bar = info.element;
     var rect = info.rect;
     var style = info.style;
 
     /*
       バーの高さを基準に位置調整。
-      元の設定より20px下方向へ移動。
+      5px 下方向へ移動。
     */
 
     var originalBottom = rect.height + 2;
-    var newBottom = originalBottom - 20;
+    var newBottom = originalBottom - 5;
 
     layer.style.bottom = newBottom + 'px';
 
     /*
-      下部バーより低いz-index。
-      バーのz-indexが数値で取得できない場合は99。
+      下部バーより確実に上になる z-index。
+      バーの z-index が数値で取得できない場合は 100。
+      walking レイヤーは 2 に下げてあるので、それより上なら良い。
     */
 
     var barZ = parseInt(style.zIndex, 10);
 
     if (Number.isNaN(barZ)) {
-      layer.style.zIndex = '99';
+      layer.style.zIndex = '100';
     } else {
-      layer.style.zIndex = String(Math.max(0, barZ - 1));
+      layer.style.zIndex = String(barZ + 1);
     }
 
-    /*
-      バーより前面に出ないようにする。
-      バーの下端より上にレイヤーを配置する。
-    */
-
     layer.style.display = 'block';
+
+    setSummonEnabled(true);
 
     resizeCanvas();
 
@@ -453,8 +467,6 @@
 
     if (!bar) return;
 
-    /* サイズ変更監視 */
-
     if (typeof ResizeObserver !== 'undefined') {
       S.barResizeObserver = new ResizeObserver(function () {
         adjustPosition();
@@ -462,8 +474,6 @@
 
       S.barResizeObserver.observe(bar);
     }
-
-    /* 表示状態・クラス変更監視 */
 
     if (typeof MutationObserver !== 'undefined') {
       S.barMutationObserver = new MutationObserver(function () {
@@ -483,8 +493,6 @@
 
   function startBarObserver() {
     stopBarObserver();
-
-    /* DOMへの追加・削除を監視 */
 
     if (typeof MutationObserver !== 'undefined') {
       S.documentObserver = new MutationObserver(function () {
@@ -534,10 +542,16 @@
   function spawnItem() {
     if (S.destroyed) return;
 
+    var info = getVisibleBar();
+
+    if (!info) {
+      return;
+    }
+
     var layer = ensureLayer();
     var rect = layer.getBoundingClientRect();
 
-    var height = 120;
+    var height = S.height;
     var width = 200;
 
     if (S.video && S.video.videoWidth && S.video.videoHeight) {
@@ -545,8 +559,6 @@
     }
 
     var now = performance.now();
-
-    /* 上限到達時は最古の個体を削除 */
 
     if (S.items.length >= S.count) {
       S.items.sort(function (a, b) {
@@ -609,25 +621,17 @@
     for (var i = S.items.length - 1; i >= 0; i--) {
       var item = S.items[i];
 
-      /* 個体ごとの表示時間 */
-
       if (now >= item.expires) {
         S.items.splice(i, 1);
         continue;
       }
 
-      /* 移動 */
-
       item.x -= S.speed * elapsed;
-
-      /* 画面外に出た個体を削除 */
 
       if (item.x + item.width < -50) {
         S.items.splice(i, 1);
         continue;
       }
-
-      /* 描画 */
 
       if (canDraw) {
         try {
@@ -639,14 +643,11 @@
             item.height
           );
         } catch (e) {
-          // 一時的な描画エラーは次フレームで再試行
         }
       }
     }
 
     updateStatus();
-
-    /* 個体が残っている間だけ描画を継続 */
 
     if (S.items.length > 0) {
       S.rafId = requestAnimationFrame(render);
@@ -663,6 +664,10 @@
 
   async function summon() {
     if (S.destroyed) return;
+
+    if (!getVisibleBar()) {
+      return;
+    }
 
     try {
       var video = await loadVideo();
@@ -685,14 +690,42 @@
 
     } catch (e) {
       console.error('[xmiIOL femme] Summon failed:', e);
-      updateStatus('動画読み込みエラー');
     }
+  }
+
+  /* ---------- 削除 ---------- */
+
+  function clearAll() {
+    S.items = [];
+
+    if (S.ctx && S.layer) {
+      var rect = S.layer.getBoundingClientRect();
+      S.ctx.clearRect(0, 0, rect.width, rect.height);
+    }
+
+    if (S.rafId !== null) {
+      cancelAnimationFrame(S.rafId);
+      S.rafId = null;
+    }
+
+    S.lastTime = 0;
+
+    if (S.video && !S.random) {
+      S.video.pause();
+    }
+
+    updateStatus();
   }
 
   /* ---------- ランダム召喚 ---------- */
 
   function scheduleRandom() {
     if (!S.random || S.destroyed) return;
+
+    if (!getVisibleBar()) {
+      setRandom(false);
+      return;
+    }
 
     if (S.randomTimer !== null) {
       clearTimeout(S.randomTimer);
@@ -707,6 +740,11 @@
 
       if (!S.random || S.destroyed) return;
 
+      if (!getVisibleBar()) {
+        setRandom(false);
+        return;
+      }
+
       await summon();
 
       if (S.random && !S.destroyed) {
@@ -717,6 +755,10 @@
   }
 
   function setRandom(enabled) {
+    if (enabled && !getVisibleBar()) {
+      enabled = false;
+    }
+
     S.random = enabled;
 
     var btn = document.getElementById('FemmeOverviewRandom');
@@ -746,17 +788,17 @@
     }
   }
 
-  /* ---------- UI同期 ---------- */
+  /* ---------- UI有効/無効 ---------- */
 
-  function updateValues() {
-    var countVal = document.getElementById('FemmeOverviewCountVal');
-    var durationVal = document.getElementById('FemmeOverviewDurationVal');
-    var speedVal = document.getElementById('FemmeOverviewSpeedVal');
+  function setSummonEnabled(enabled) {
+    var summonBtn = document.getElementById('FemmeOverviewSummon');
+    var randomBtn = document.getElementById('FemmeOverviewRandom');
 
-    if (countVal) countVal.textContent = S.count;
-    if (durationVal) durationVal.textContent = S.duration;
-    if (speedVal) speedVal.textContent = S.speed;
+    if (summonBtn) summonBtn.disabled = !enabled;
+    if (randomBtn) randomBtn.disabled = !enabled;
   }
+
+  /* ---------- UI同期 ---------- */
 
   function updateStatus() {
     var el = document.getElementById('FemmeOverviewStatus');
@@ -770,12 +812,13 @@
     var count = document.getElementById('FemmeOverviewCount');
     var duration = document.getElementById('FemmeOverviewDuration');
     var speed = document.getElementById('FemmeOverviewSpeed');
+    var height = document.getElementById('FemmeOverviewHeight');
 
     if (count) count.value = S.count;
     if (duration) duration.value = S.duration;
     if (speed) speed.value = S.speed;
+    if (height) height.value = S.height;
 
-    updateValues();
     updateStatus();
   }
 
@@ -850,11 +893,6 @@
 
   createRow(
     '同時表示数',
-    createValue('FemmeOverviewCountVal', '1')
-  );
-
-  createRow(
-    '表示数設定',
     createInput('FemmeOverviewCount', 'range', 1, 1, 50, 1)
   );
 
@@ -862,11 +900,6 @@
 
   createRow(
     '表示時間（秒）',
-    createValue('FemmeOverviewDurationVal', '10')
-  );
-
-  createRow(
-    '時間設定',
     createInput('FemmeOverviewDuration', 'number', 10, 0.1, 600, 0.1)
   );
 
@@ -874,12 +907,14 @@
 
   createRow(
     '移動速度（px/秒）',
-    createValue('FemmeOverviewSpeedVal', '50')
+    createInput('FemmeOverviewSpeed', 'range', 50, 1, 100, 1)
   );
 
+  /* 高さ */
+
   createRow(
-    '速度設定',
-    createInput('FemmeOverviewSpeed', 'range', 50, 1, 100, 1)
+    '高さ（px）',
+    createInput('FemmeOverviewHeight', 'number', 120, 20, 1000, 1)
   );
 
   /* ランダム召喚 */
@@ -891,6 +926,17 @@
   randomBtn.textContent = 'ランダム召喚：OFF';
 
   island.appendChild(randomBtn);
+
+  /* 削除 */
+
+  var clearBtn = document.createElement('button');
+
+  clearBtn.id = 'FemmeOverviewClear';
+  clearBtn.className = 'danger';
+  clearBtn.type = 'button';
+  clearBtn.textContent = '削除';
+
+  island.appendChild(clearBtn);
 
   /* 状態 */
 
@@ -904,19 +950,17 @@
 
   /* ---------- イベント ---------- */
 
-  /* 召喚ボタンは毎回1体召喚 */
-
   addListener(summonBtn, 'click', function () {
     summon();
   });
-
-  /* ランダム召喚トグル */
 
   addListener(randomBtn, 'click', function () {
     setRandom(!S.random);
   });
 
-  /* 同時表示数 */
+  addListener(clearBtn, 'click', function () {
+    clearAll();
+  });
 
   addListener(
     document.getElementById('FemmeOverviewCount'),
@@ -928,8 +972,6 @@
 
       S.count = Math.max(1, Math.min(50, v));
 
-      /* 上限を下げた場合は最古から削除 */
-
       while (S.items.length > S.count) {
         S.items.sort(function (a, b) {
           return a.created - b.created;
@@ -938,12 +980,9 @@
         S.items.shift();
       }
 
-      updateValues();
       updateStatus();
     }
   );
-
-  /* 表示時間 */
 
   addListener(
     document.getElementById('FemmeOverviewDuration'),
@@ -956,12 +995,8 @@
       S.duration = Math.max(0.1, Math.min(600, v));
 
       e.target.value = S.duration;
-
-      updateValues();
     }
   );
-
-  /* 移動速度 */
 
   addListener(
     document.getElementById('FemmeOverviewSpeed'),
@@ -972,8 +1007,29 @@
       if (isNaN(v)) v = 50;
 
       S.speed = Math.max(1, Math.min(100, v));
+    }
+  );
 
-      updateValues();
+  addListener(
+    document.getElementById('FemmeOverviewHeight'),
+    'change',
+    function (e) {
+      var v = parseFloat(e.target.value);
+
+      if (isNaN(v)) v = 120;
+
+      S.height = Math.max(20, Math.min(1000, v));
+
+      e.target.value = S.height;
+
+      S.items.forEach(function (item) {
+        var ratio = item.width / item.height;
+        item.height = S.height;
+        item.width = S.height * ratio;
+
+        var layerRect = S.layer.getBoundingClientRect();
+        item.y = Math.max(0, layerRect.height - item.height);
+      });
     }
   );
 
@@ -1062,6 +1118,7 @@
   window.__xmiIOLFemme = {
     summon: summon,
     setRandom: setRandom,
+    clearAll: clearAll,
 
     getState: function () {
       return S;

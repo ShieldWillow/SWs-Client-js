@@ -1,9 +1,13 @@
 (function () {
-  "use strict";
+  'use strict';
 
   if (window.__xmiIOLFemme) return;
+  if (!window.xmiIOL || typeof window.xmiIOL.addTab !== 'function') {
+    console.warn('[xmiIOL femme] main GUI (window.xmiIOL) not found');
+    return;
+  }
 
-  window.__xmiIOLFemme = {
+  var S = {
     running: false,
     count: 1,
     duration: 10,
@@ -15,32 +19,72 @@
     resizeListener: null,
     initTimers: new Set(),
     layer: null,
-    videoUrl: "https://www.dropbox.com/scl/fi/f4j2wqocsm5iwsmrzzcfi/femme_60fps_transparent_v2.webm?rlkey=dlrc7wdzzi3z76lnyio6gg2lm&st=t5beieen&raw=1"
+    videoUrl: 'https://www.dropbox.com/scl/fi/f4j2wqocsm5iwsmrzzcfi/femme_60fps_transparent_v2.webm?rlkey=dlrc7wdzzi3z76lnyio6gg2lm&st=t5beieen&raw=1'
   };
 
-  const S = window.__xmiIOLFemme;
+  /* ---------- フォント（1回のみ） ---------- */
+  function ensureFont() {
+    if (document.getElementById('xmiIOLFont')) return;
+    var link = document.createElement('link');
+    link.id = 'xmiIOLFont';
+    link.rel = 'stylesheet';
+    link.href = 'https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap';
+    document.head.appendChild(link);
+  }
+  ensureFont();
+
+  /* ---------- スタイル ---------- */
+  function ensureStyle() {
+    if (document.getElementById('FemmeOverviewStyle')) return;
+    var st = document.createElement('style');
+    st.id = 'FemmeOverviewStyle';
+    st.textContent = [
+      '#FemmeOverviewLayer{position:fixed;left:0;right:0;bottom:60px;top:0;overflow:hidden;pointer-events:none;z-index:100;}',
+      '#FemmeOverviewLayer .FemmeOverviewItem{position:absolute;bottom:0;height:auto;max-height:100%;pointer-events:none;will-change:transform;transition:none;}',
+
+      /* パネル内ルート */
+      '#FemmeOverviewRoot{width:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:8px;padding:8px;font-size:12px;color:#1e293b;font-family:"Zen Kurenaido",system-ui,sans-serif;}',
+      '#FemmeOverviewRoot .island{border-radius:4px;background:rgba(255,255,255,0.38);border:1px solid rgba(30,41,59,0.14);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);padding:8px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;}',
+      '#FemmeOverviewRoot .row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;}',
+      '#FemmeOverviewRoot .row-label{font-size:12px;color:#475569;letter-spacing:0.02em;}',
+
+      /* スイッチ */
+      '#FemmeOverviewRoot .switch{flex:0 0 auto;width:40px;height:22px;border-radius:4px;border:1px solid rgba(30,41,59,0.16);background:rgba(255,255,255,0.55);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);position:relative;cursor:pointer;padding:0;transition:background .2s;outline:none;}',
+      '#FemmeOverviewRoot .switch-knob{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:4px;background:#1e293b;transition:left .2s,background .2s;}',
+      '#FemmeOverviewRoot .switch.on .switch-knob{left:20px;background:#0369a1;}',
+      '#FemmeOverviewRoot .switch.on{background:rgba(255,255,255,0.75);}',
+
+      /* 数値入力 */
+      '#FemmeOverviewRoot .glass-num{width:72px;box-sizing:border-box;padding:4px 6px;border-radius:4px;border:1px solid rgba(30,41,59,0.16);background:rgba(255,255,255,0.55);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:#1e293b;font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif;text-align:right;}',
+
+      /* スライダー */
+      '#FemmeOverviewRoot .slider-wrap{position:relative;flex:1;height:28px;display:flex;align-items:center;}',
+      '#FemmeOverviewRoot .slider-track{position:absolute;left:0;right:0;height:4px;border-radius:2px;background:rgba(30,41,59,0.12);}',
+      '#FemmeOverviewRoot .slider-fill{position:absolute;left:0;height:4px;border-radius:2px;background:#0369a1;}',
+      '#FemmeOverviewRoot .slider-input{position:relative;width:100%;margin:0;background:transparent;appearance:none;-webkit-appearance:none;outline:none;cursor:pointer;z-index:2;}',
+
+      /* ボタン */
+      '#FemmeOverviewRoot .glass-btn{flex:0 0 auto;min-height:28px;padding:5px 12px;border:1px solid rgba(30,41,59,0.16);border-radius:4px;background:rgba(255,255,255,0.55);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:#1e293b;font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,transform .1s;outline:none;}',
+      '#FemmeOverviewRoot .glass-btn:hover{background:rgba(255,255,255,0.75);}',
+      '#FemmeOverviewRoot .glass-btn:active{transform:scale(0.97);}',
+
+      /* ステータス */
+      '#FemmeOverviewRoot .status{font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;}'
+    ].join('');
+    document.head.appendChild(st);
+  }
+  ensureStyle();
 
   function ensureLayer() {
     if (S.layer && document.body.contains(S.layer)) return S.layer;
-    let el = document.getElementById("FemmeOverviewLayer");
+    var el = document.getElementById('FemmeOverviewLayer');
     if (!el) {
-      el = document.createElement("div");
-      el.id = "FemmeOverviewLayer";
+      el = document.createElement('div');
+      el.id = 'FemmeOverviewLayer';
       document.body.appendChild(el);
     }
     S.layer = el;
     return el;
-  }
-
-  function ensureStyle() {
-    if (document.getElementById("FemmeOverviewStyle")) return;
-    const st = document.createElement("style");
-    st.id = "FemmeOverviewStyle";
-    st.textContent = [
-      "#FemmeOverviewLayer{position:fixed;left:0;right:0;bottom:60px;top:0;overflow:hidden;pointer-events:none;z-index:100;}",
-      "#FemmeOverviewLayer .FemmeOverviewItem{position:absolute;bottom:0;height:auto;max-height:100%;pointer-events:none;will-change:transform;transition:none;}"
-    ].join("");
-    document.head.appendChild(st);
   }
 
   function addListener(target, type, fn, opts) {
@@ -48,48 +92,49 @@
     S.listeners.push({ target: target, type: type, fn: fn, opts: opts });
   }
 
+  /* ---------- 動画アイテム ---------- */
   function createVideoItem() {
-    const layer = ensureLayer();
-    const v = document.createElement("video");
-    v.className = "FemmeOverviewItem";
+    var layer = ensureLayer();
+    var v = document.createElement('video');
+    v.className = 'FemmeOverviewItem';
     v.src = S.videoUrl;
     v.muted = true;
     v.loop = true;
     v.playsInline = true;
     v.autoplay = true;
-    v.preload = "auto";
-    v.style.background = "transparent";
-    v.style.height = "120px";
+    v.preload = 'auto';
+    v.style.background = 'transparent';
+    v.style.height = '120px';
     layer.appendChild(v);
     try { v.play().catch(function () {}); } catch (e) {}
     return v;
   }
 
   function spawnItem(startX) {
-    const layer = ensureLayer();
-    const v = createVideoItem();
-    const rect = layer.getBoundingClientRect();
-    const width = v.getBoundingClientRect().width || 200;
-    const x = (typeof startX === "number") ? startX : rect.width + 8;
-    v.style.transform = "translateX(" + x + "px)";
-    const item = { el: v, x: x, width: width, alive: true };
+    var layer = ensureLayer();
+    var v = createVideoItem();
+    var rect = layer.getBoundingClientRect();
+    var width = v.getBoundingClientRect().width || 200;
+    var x = (typeof startX === 'number') ? startX : rect.width + 8;
+    v.style.transform = 'translateX(' + x + 'px)';
+    var item = { el: v, x: x, width: width, alive: true };
     S.items.push(item);
     return item;
   }
 
   function tick(now) {
     if (!S.running) return;
-    const speed = S.speed;
-    const lastTs = S._lastTs || now;
-    const elapsed = (now - lastTs) / 1000;
+    var speed = S.speed;
+    var lastTs = S._lastTs || now;
+    var elapsed = (now - lastTs) / 1000;
     S._lastTs = now;
-    const leftBound = -400;
+    var leftBound = -400;
 
-    for (let i = S.items.length - 1; i >= 0; i--) {
-      const it = S.items[i];
+    for (var i = S.items.length - 1; i >= 0; i--) {
+      var it = S.items[i];
       if (!it.alive) continue;
       it.x -= speed * elapsed;
-      it.el.style.transform = "translateX(" + it.x + "px)";
+      it.el.style.transform = 'translateX(' + it.x + 'px)';
 
       if (it.x + it.width < leftBound) {
         it.alive = false;
@@ -97,12 +142,12 @@
         S.items.splice(i, 1);
 
         if (S.running) {
-          const timer = setTimeout(function () {
+          var timer = setTimeout(function () {
             S.loopTimers.delete(timer);
             if (!S.running) return;
             if (S.items.length < S.count) {
-              const layer = ensureLayer();
-              const rect = layer.getBoundingClientRect();
+              var layer = ensureLayer();
+              var rect = layer.getBoundingClientRect();
               spawnItem(rect.width + 8);
             }
           }, 1000);
@@ -114,18 +159,27 @@
     S.rafId = requestAnimationFrame(tick);
   }
 
+  /* ---------- 開始・停止 ---------- */
+  function setSwitch(on) {
+    var sw = document.getElementById('FemmeOverviewSummon');
+    if (!sw) return;
+    sw.classList.toggle('on', !!on);
+    sw.setAttribute('aria-checked', on ? 'true' : 'false');
+  }
+
   function start() {
     if (S.running) return;
     S.running = true;
     S._lastTs = performance.now();
-    const layer = ensureLayer();
-    const rect = layer.getBoundingClientRect();
-    const count = Math.max(1, Math.min(50, S.count));
-    for (let i = 0; i < count; i++) {
+    var layer = ensureLayer();
+    var rect = layer.getBoundingClientRect();
+    var count = Math.max(1, Math.min(50, S.count));
+    for (var i = 0; i < count; i++) {
       spawnItem(rect.width + 8 + i * 140);
     }
     S.rafId = requestAnimationFrame(tick);
-    updateStatus("実行中");
+    updateStatus('実行中');
+    setSwitch(true);
   }
 
   function stop() {
@@ -137,68 +191,65 @@
       if (it.el && it.el.parentNode) it.el.parentNode.removeChild(it.el);
     });
     S.items = [];
-    updateStatus("停止中");
+    updateStatus('停止中');
+    setSwitch(false);
   }
 
   function updateStatus(text) {
-    const el = document.getElementById("FemmeOverviewStatus");
+    var el = document.getElementById('FemmeOverviewStatus');
     if (el) el.textContent = text;
   }
 
+  /* ---------- UI 同期 ---------- */
   function syncUI() {
-    const countVal = document.getElementById("FemmeOverviewCountVal");
-    const countFill = document.getElementById("FemmeOverviewCountFill");
-    const countInput = document.getElementById("FemmeOverviewCount");
+    var countVal = document.getElementById('FemmeOverviewCountVal');
+    var countFill = document.getElementById('FemmeOverviewCountFill');
+    var countInput = document.getElementById('FemmeOverviewCount');
     if (countInput) countInput.value = S.count;
     if (countVal) countVal.textContent = String(S.count);
     if (countFill) {
-      const pct = ((S.count - 1) / (50 - 1)) * 100;
-      countFill.style.width = Math.max(2, pct) + "%";
+      var pct = ((S.count - 1) / (50 - 1)) * 100;
+      countFill.style.width = Math.max(2, pct) + '%';
     }
-    const speedVal = document.getElementById("FemmeOverviewSpeedVal");
-    const speedFill = document.getElementById("FemmeOverviewSpeedFill");
-    const speedInput = document.getElementById("FemmeOverviewSpeed");
+    var speedVal = document.getElementById('FemmeOverviewSpeedVal');
+    var speedFill = document.getElementById('FemmeOverviewSpeedFill');
+    var speedInput = document.getElementById('FemmeOverviewSpeed');
     if (speedInput) speedInput.value = S.speed;
     if (speedVal) speedVal.textContent = String(S.speed);
     if (speedFill) {
-      const pct = ((S.speed - 1) / (100 - 1)) * 100;
-      speedFill.style.width = Math.max(2, pct) + "%";
+      var pct2 = ((S.speed - 1) / (100 - 1)) * 100;
+      speedFill.style.width = Math.max(2, pct2) + '%';
     }
-    const durInput = document.getElementById("FemmeOverviewDuration");
+    var durInput = document.getElementById('FemmeOverviewDuration');
     if (durInput) durInput.value = S.duration;
   }
 
+  /* ---------- イベント ---------- */
   function bindUI() {
-    const summonBtn = document.getElementById("FemmeOverviewSummon");
-    if (summonBtn) {
-      addListener(summonBtn, "click", function () {
-        if (S.running) {
-          stop();
-          summonBtn.textContent = "召喚";
-        } else {
-          start();
-          summonBtn.textContent = "停止";
-        }
+    var sw = document.getElementById('FemmeOverviewSummon');
+    if (sw) {
+      addListener(sw, 'click', function () {
+        if (S.running) stop(); else start();
       });
     }
 
-    const countInput = document.getElementById("FemmeOverviewCount");
+    var countInput = document.getElementById('FemmeOverviewCount');
     if (countInput) {
-      addListener(countInput, "input", function () {
-        let v = parseInt(countInput.value, 10);
+      addListener(countInput, 'input', function () {
+        var v = parseInt(countInput.value, 10);
         if (isNaN(v)) v = 1;
         v = Math.max(1, Math.min(50, v));
         S.count = v;
-        const countVal = document.getElementById("FemmeOverviewCountVal");
-        const countFill = document.getElementById("FemmeOverviewCountFill");
+        var countVal = document.getElementById('FemmeOverviewCountVal');
+        var countFill = document.getElementById('FemmeOverviewCountFill');
         if (countVal) countVal.textContent = String(v);
         if (countFill) {
-          const pct = ((v - 1) / (50 - 1)) * 100;
-          countFill.style.width = Math.max(2, pct) + "%";
+          var pct = ((v - 1) / (50 - 1)) * 100;
+          countFill.style.width = Math.max(2, pct) + '%';
         }
         if (S.running) {
-          const layer = ensureLayer();
-          const rect = layer.getBoundingClientRect();
+          var layer = ensureLayer();
+          var rect = layer.getBoundingClientRect();
           while (S.items.length < S.count) {
             spawnItem(rect.width + 8 + S.items.length * 140);
           }
@@ -206,10 +257,10 @@
       });
     }
 
-    const durInput = document.getElementById("FemmeOverviewDuration");
+    var durInput = document.getElementById('FemmeOverviewDuration');
     if (durInput) {
-      addListener(durInput, "change", function () {
-        let v = parseFloat(durInput.value);
+      addListener(durInput, 'change', function () {
+        var v = parseFloat(durInput.value);
         if (isNaN(v)) v = 10;
         v = Math.max(0.1, Math.min(600, v));
         S.duration = v;
@@ -217,26 +268,26 @@
       });
     }
 
-    const speedInput = document.getElementById("FemmeOverviewSpeed");
+    var speedInput = document.getElementById('FemmeOverviewSpeed');
     if (speedInput) {
-      addListener(speedInput, "input", function () {
-        let v = parseInt(speedInput.value, 10);
+      addListener(speedInput, 'input', function () {
+        var v = parseInt(speedInput.value, 10);
         if (isNaN(v)) v = 20;
         v = Math.max(1, Math.min(100, v));
         S.speed = v;
-        const speedVal = document.getElementById("FemmeOverviewSpeedVal");
-        const speedFill = document.getElementById("FemmeOverviewSpeedFill");
+        var speedVal = document.getElementById('FemmeOverviewSpeedVal');
+        var speedFill = document.getElementById('FemmeOverviewSpeedFill');
         if (speedVal) speedVal.textContent = String(v);
         if (speedFill) {
-          const pct = ((v - 1) / (100 - 1)) * 100;
-          speedFill.style.width = Math.max(2, pct) + "%";
+          var pct = ((v - 1) / (100 - 1)) * 100;
+          speedFill.style.width = Math.max(2, pct) + '%';
         }
       });
     }
 
-    const resetBtn = document.getElementById("FemmeOverviewSpeedReset");
+    var resetBtn = document.getElementById('FemmeOverviewSpeedReset');
     if (resetBtn) {
-      addListener(resetBtn, "click", function () {
+      addListener(resetBtn, 'click', function () {
         S.speed = 20;
         syncUI();
       });
@@ -244,139 +295,165 @@
   }
 
   function adjustPosition() {
-    const layer = ensureLayer();
-    const bar = document.querySelector('[data-functional-selector="controller-bottom-bar"]');
-    const h = bar ? (bar.getBoundingClientRect().height || 60) : 60;
-    layer.style.bottom = (h + 2) + "px";
+    var layer = ensureLayer();
+    var bar = document.querySelector('[data-functional-selector="controller-bottom-bar"]');
+    var h = bar ? (bar.getBoundingClientRect().height || 60) : 60;
+    layer.style.bottom = (h + 2) + 'px';
   }
 
-  function buildSettingsPanel() {
-    if (document.getElementById("FemmeOverviewSettings")) return;
-    const panel = document.createElement("div");
-    panel.className = "island";
-    panel.id = "FemmeOverviewSettings";
-    panel.style.cssText = [
-      "border-radius:4px",
-      "background:rgba(255,255,255,0.38)",
-      "border:1px solid rgba(30,41,59,0.14)",
-      "backdrop-filter:blur(2px) saturate(100%)",
-      "-webkit-backdrop-filter:blur(2px) saturate(100%)",
-      "padding:8px 10px",
-      "box-sizing:border-box",
-      "display:flex",
-      "flex-direction:column",
-      "gap:6px"
-    ].join(";");
+  /* ---------- 専用タブを1つだけ生成 ---------- */
+  var panel = window.xmiIOL.addTab('femme', 'Femme');
+  panel.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
 
-    function row() {
-      const d = document.createElement("div");
-      d.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;";
-      return d;
-    }
-    function label(text, size) {
-      const s = document.createElement("span");
-      s.textContent = text;
-      s.style.cssText = "font-size:" + (size || 12) + "px;color:#475569;letter-spacing:0.02em;";
-      return s;
-    }
-    function status(text, id) {
-      const s = document.createElement("span");
-      s.textContent = text;
-      if (id) s.id = id;
-      s.style.cssText = "font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;";
-      return s;
-    }
-    function slider(id, min, max, value) {
-      const wrap = document.createElement("div");
-      wrap.className = "slider-wrap";
-      wrap.style.cssText = "position:relative;flex:1;height:16px;display:flex;align-items:center;";
-      const track = document.createElement("div");
-      track.className = "slider-track";
-      track.style.cssText = "position:absolute;left:0;right:0;height:4px;border-radius:2px;background:rgba(30,41,59,0.12);";
-      const fill = document.createElement("div");
-      fill.className = "slider-fill";
-      fill.id = id + "Fill";
-      fill.style.cssText = "position:absolute;left:0;height:4px;border-radius:2px;background:#0369a1;";
-      const input = document.createElement("input");
-      input.className = "slider-input";
-      input.id = id;
-      input.type = "range";
-      input.min = String(min);
-      input.max = String(max);
-      input.step = "1";
-      input.value = String(value);
-      input.style.cssText = "position:relative;width:100%;margin:0;background:transparent;appearance:none;-webkit-appearance:none;outline:none;cursor:pointer;z-index:2;";
-      wrap.appendChild(track);
-      wrap.appendChild(fill);
-      wrap.appendChild(input);
-      return { wrap: wrap, fill: fill, input: input };
-    }
-
-    // ヘッダー
-    const r0 = row();
-    r0.appendChild(label("Femme Overview"));
-    r0.appendChild(status("停止中", "FemmeOverviewStatus"));
-    panel.appendChild(r0);
-
-    // 同時表示数
-    const r1 = row();
-    r1.appendChild(label("同時表示数"));
-    r1.appendChild(status("1", "FemmeOverviewCountVal"));
-    panel.appendChild(r1);
-    const cw = row();
-    const cs = slider("FemmeOverviewCount", 1, 50, 1);
-    cw.appendChild(cs.wrap);
-    panel.appendChild(cw);
-
-    // 表示時間
-    const r2 = row();
-    r2.appendChild(label("表示時間（秒）"));
-    panel.appendChild(r2);
-    const dw = row();
-    dw.style.justifyContent = "flex-start";
-    const dur = document.createElement("input");
-    dur.className = "glass-num";
-    dur.id = "FemmeOverviewDuration";
-    dur.type = "number";
-    dur.value = "10";
-    dur.step = "0.1";
-    dur.min = "0.1";
-    dur.max = "600";
-    dur.style.cssText = "width:72px;box-sizing:border-box;padding:4px 6px;border-radius:4px;border:1px solid rgba(30,41,59,0.16);background:rgba(255,255,255,0.55);color:#1e293b;font-size:12px;outline:none;font-family:'Zen Kurenaido',system-ui,sans-serif;text-align:right;";
-    dw.appendChild(dur);
-    dw.appendChild(label("秒（小数可）", 11));
-    panel.appendChild(dw);
-    panel.appendChild(label("0.1 〜 600 秒", 11));
-
-    // 移動速度
-    const r3 = row();
-    r3.appendChild(label("移動速度（px/秒）"));
-    r3.appendChild(status("20", "FemmeOverviewSpeedVal"));
-    panel.appendChild(r3);
-    const sw = row();
-    const ss = slider("FemmeOverviewSpeed", 1, 100, 20);
-    sw.appendChild(ss.wrap);
-    const resetBtn = document.createElement("button");
-    resetBtn.className = "glass-btn";
-    resetBtn.id = "FemmeOverviewSpeedReset";
-    resetBtn.textContent = "デフォルト";
-    resetBtn.style.cssText = "flex:0 0 auto;min-height:28px;padding:5px 12px;border:1px solid rgba(30,41,59,0.16);border-radius:4px;background:rgba(255,255,255,0.55);color:#1e293b;font-family:'Zen Kurenaido',system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;outline:none;";
-    sw.appendChild(resetBtn);
-    panel.appendChild(sw);
-    panel.appendChild(label("デフォルト 20 px/秒", 11));
-
-    // 召喚
-    const summonBtn = document.createElement("button");
-    summonBtn.className = "glass-btn-primary";
-    summonBtn.id = "FemmeOverviewSummon";
-    summonBtn.textContent = "召喚";
-    summonBtn.style.cssText = "width:100%;min-height:32px;padding:8px 14px;border:1px solid rgba(30,41,59,0.16);border-radius:4px;background:rgba(255,255,255,0.55);color:#0369a1;font-family:'Zen Kurenaido',system-ui,sans-serif;font-weight:bold;font-size:13px;cursor:pointer;outline:none;";
-    panel.appendChild(summonBtn);
-
-    const host = document.querySelector("#xmi-iol .xmi-body") || document.body;
-    host.appendChild(panel);
+  function makeIsland() {
+    var d = document.createElement('div');
+    d.style.cssText = [
+      'border-radius:4px', 'background:rgba(255,255,255,0.38)',
+      'border:1px solid rgba(30,41,59,0.14)',
+      'backdrop-filter:blur(2px) saturate(100%)',
+      '-webkit-backdrop-filter:blur(2px) saturate(100%)',
+      'padding:8px 10px', 'box-sizing:border-box', 'display:flex',
+      'flex-direction:column', 'gap:6px'
+    ].join(';');
+    return d;
+  }
+  function makeRow() {
+    var d = document.createElement('div');
+    d.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;';
+    return d;
+  }
+  function makeLabel(text) {
+    var s = document.createElement('span');
+    s.textContent = text;
+    s.style.cssText = 'font-size:12px;color:#475569;letter-spacing:0.02em;';
+    return s;
+  }
+  function makeStatus(text, id) {
+    var s = document.createElement('span');
+    s.textContent = text;
+    if (id) s.id = id;
+    s.style.cssText = 'font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;';
+    return s;
+  }
+  function makeSlider(id, min, max, value) {
+    var wrap = document.createElement('div');
+    wrap.className = 'slider-wrap';
+    var track = document.createElement('div');
+    track.className = 'slider-track';
+    var fill = document.createElement('div');
+    fill.className = 'slider-fill';
+    fill.id = id + 'Fill';
+    var input = document.createElement('input');
+    input.className = 'slider-input';
+    input.id = id;
+    input.type = 'range';
+    input.min = String(min);
+    input.max = String(max);
+    input.step = '1';
+    input.value = String(value);
+    wrap.appendChild(track);
+    wrap.appendChild(fill);
+    wrap.appendChild(input);
+    return wrap;
   }
 
+  var root = document.createElement('div');
+  root.id = 'FemmeOverviewRoot';
+
+  /* アイランド1：召喚トグル */
+  var island1 = makeIsland();
+  var r1 = makeRow();
+  r1.appendChild(makeLabel('召喚'));
+  var sw = document.createElement('button');
+  sw.className = 'switch';
+  sw.id = 'FemmeOverviewSummon';
+  sw.type = 'button';
+  sw.setAttribute('role', 'switch');
+  sw.setAttribute('aria-checked', 'false');
+  sw.setAttribute('aria-label', '召喚');
+  var knob = document.createElement('span');
+  knob.className = 'switch-knob';
+  sw.appendChild(knob);
+  r1.appendChild(sw);
+  island1.appendChild(r1);
+  root.appendChild(island1);
+
+  /* アイランド2：同時表示数 */
+  var island2 = makeIsland();
+  var r2 = makeRow();
+  r2.appendChild(makeLabel('同時表示数'));
+  r2.appendChild(makeStatus('1', 'FemmeOverviewCountVal'));
+  island2.appendChild(r2);
+  var cw = makeRow();
+  cw.appendChild(makeSlider('FemmeOverviewCount', 1, 50, 1));
+  island2.appendChild(cw);
+  root.appendChild(island2);
+
+  /* アイランド3：表示時間 */
+  var island3 = makeIsland();
+  var r3 = makeRow();
+  r3.appendChild(makeLabel('表示時間（秒）'));
+  island3.appendChild(r3);
+  var dw = makeRow();
+  dw.style.justifyContent = 'flex-start';
+  var dur = document.createElement('input');
+  dur.className = 'glass-num';
+  dur.id = 'FemmeOverviewDuration';
+  dur.type = 'number';
+  dur.value = '10';
+  dur.step = '0.1';
+  dur.min = '0.1';
+  dur.max = '600';
+  dw.appendChild(dur);
+  island3.appendChild(dw);
+  root.appendChild(island3);
+
+  /* アイランド4：移動速度 */
+  var island4 = makeIsland();
+  var r4 = makeRow();
+  r4.appendChild(makeLabel('移動速度（px/秒）'));
+  r4.appendChild(makeStatus('20', 'FemmeOverviewSpeedVal'));
+  island4.appendChild(r4);
+  var sw2 = makeRow();
+  sw2.appendChild(makeSlider('FemmeOverviewSpeed', 1, 100, 20));
+  var resetBtn = document.createElement('button');
+  resetBtn.className = 'glass-btn';
+  resetBtn.id = 'FemmeOverviewSpeedReset';
+  resetBtn.type = 'button';
+  resetBtn.textContent = 'デフォルト';
+  sw2.appendChild(resetBtn);
+  island4.appendChild(sw2);
+  root.appendChild(island4);
+
+  /* アイランド5：状態 */
+  var island5 = makeIsland();
+  var r5 = makeRow();
+  r5.appendChild(makeLabel('状態'));
+  r5.appendChild(makeStatus('停止中', 'FemmeOverviewStatus'));
+  island5.appendChild(r5);
+  root.appendChild(island5);
+
+  panel.appendChild(root);
+
+  /* ---------- 初期化 ---------- */
+  function init() {
+    ensureLayer();
+    bindUI();
+    syncUI();
+    updateStatus('停止中');
+    setSwitch(false);
+    adjustPosition();
+    S.resizeListener = adjustPosition;
+    window.addEventListener('resize', S.resizeListener);
+    var t = setTimeout(function () {
+      S.initTimers.delete(t);
+      adjustPosition();
+    }, 500);
+    S.initTimers.add(t);
+  }
+  init();
+
+  /* ---------- クリーンアップ ---------- */
   function onCleanup() {
     stop();
     S.listeners.forEach(function (l) {
@@ -384,7 +461,7 @@
     });
     S.listeners = [];
     if (S.resizeListener) {
-      window.removeEventListener("resize", S.resizeListener);
+      window.removeEventListener('resize', S.resizeListener);
       S.resizeListener = null;
     }
     S.initTimers.forEach(function (t) { clearTimeout(t); });
@@ -392,43 +469,28 @@
     S.loopTimers.forEach(function (t) { clearTimeout(t); });
     S.loopTimers.clear();
     if (S.rafId) { cancelAnimationFrame(S.rafId); S.rafId = null; }
-    const layer = document.getElementById("FemmeOverviewLayer");
+    var layer = document.getElementById('FemmeOverviewLayer');
     if (layer && layer.parentNode) layer.parentNode.removeChild(layer);
-    ["FemmeOverviewStyle", "FemmeOverviewSettings"].forEach(function (id) {
-      const el = document.getElementById(id);
+    ['FemmeOverviewStyle'].forEach(function (id) {
+      var el = document.getElementById(id);
       if (el && el.parentNode) el.parentNode.removeChild(el);
     });
+    if (panel) panel.innerHTML = '';
     window.__xmiIOLFemme = null;
   }
 
-  window.__xmiIOLFemmeCleanup = onCleanup;
-  if (window.xmiIOL && typeof window.xmiIOL.onCleanup === "function") {
+  if (typeof window.xmiIOL.onCleanup === 'function') {
     window.xmiIOL.onCleanup(onCleanup);
   } else {
     if (!window.__xmiIOL_cleanups) window.__xmiIOL_cleanups = [];
     window.__xmiIOL_cleanups.push(onCleanup);
   }
 
-  function init() {
-    ensureStyle();
-    ensureLayer();
-    buildSettingsPanel();
-    bindUI();
-    syncUI();
-    updateStatus("停止中");
-    adjustPosition();
-    S.resizeListener = adjustPosition;
-    window.addEventListener("resize", S.resizeListener);
-    const t = setTimeout(function () {
-      S.initTimers.delete(t);
-      adjustPosition();
-    }, 500);
-    S.initTimers.add(t);
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
-  }
+  window.__xmiIOLFemme = {
+    start: start,
+    stop: stop,
+    getState: function () { return S; },
+    panel: panel,
+    destroy: onCleanup
+  };
 })();

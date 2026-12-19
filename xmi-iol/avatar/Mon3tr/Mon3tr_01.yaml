@@ -12,7 +12,7 @@ walk_Scale: 1.75
 walk_Scale_Low: 3.5
 walk_offset_y: 210
 
-die: Mon3tr/Die.png
+die: Mon3tr/Mon3tr_Die.png
 die_fallback_low: Mon3tr/Mon3tr_Die_low.png
 die_frame: 52
 die_Scale: 1.75

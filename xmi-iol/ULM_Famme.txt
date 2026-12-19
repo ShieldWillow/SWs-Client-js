@@ -26,7 +26,7 @@
 
   <div class="island">
     <div class="row">
-      <span class="row-label">DurationTime（秒）</span>
+      <span class="row-label">表示時間（秒）</span>
     </div>
     <div class="row" style="justify-content:flex-start;gap:6px;">
       <input class="glass-num" id="xmiIOLVideoDuration" type="number" value="10" step="0.1" min="0.1" max="600" style="text-align:right;">
@@ -209,24 +209,41 @@
 (function () {
   "use strict";
 
-  if (window.__xmiIOLVideoInit) return;
-  window.__xmiIOLVideoInit = true;
+  if (window.__xmiIOLVideoState) return;
 
-  const STATE_KEY = "__xmiIOLVideoState";
-  const state = window[STATE_KEY] || (window[STATE_KEY] = {
+  // フォント重複防止
+  if (!document.getElementById("xmiIOLFont")) {
+    const link = document.createElement("link");
+    link.id = "xmiIOLFont";
+    link.rel = "stylesheet";
+    link.href = "https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap";
+    document.head.appendChild(link);
+  }
+
+  const state = window.__xmiIOLVideoState = {
     running: false,
     count: 1,
     duration: 10,
     speed: 20,
     items: [],
     rafId: null,
-    loopTimers: [],
+    loopTimers: new Set(),
+    rescheduleTimers: new Set(),
     videoUrl: "https://www.dropbox.com/scl/fi/f4j2wqocsm5iwsmrzzcfi/femme_60fps_transparent_v2.webm?rlkey=dlrc7wdzzi3z76lnyio6gg2lm&st=t5beieen&raw=1",
     layerEl: null,
     avatarObserver: null,
     avatarParentObserver: null,
-    avatarEl: null
-  });
+    avatarEl: null,
+    listeners: [],
+    domReadyListener: null,
+    resizeListener: null,
+    initTimers: new Set()
+  };
+
+  function addListener(target, type, fn, opts) {
+    target.addEventListener(type, fn, opts);
+    state.listeners.push({ target: target, type: type, fn: fn, opts: opts });
+  }
 
   function ensureLayer() {
     if (state.layerEl && document.body.contains(state.layerEl)) return state.layerEl;
@@ -290,16 +307,15 @@
 
         if (state.running) {
           const timer = setTimeout(function () {
+            state.loopTimers.delete(timer);
             if (!state.running) return;
             if (state.items.length < state.count) {
               const layer = ensureLayer();
               const rect = layer.getBoundingClientRect();
               spawnItem(rect.width + 8);
             }
-            const idx = state.loopTimers.indexOf(timer);
-            if (idx >= 0) state.loopTimers.splice(idx, 1);
           }, 1000);
-          state.loopTimers.push(timer);
+          state.loopTimers.add(timer);
         }
       }
     }
@@ -323,10 +339,9 @@
 
   function stop() {
     state.running = false;
-    if (state.rafId) cancelAnimationFrame(state.rafId);
-    state.rafId = null;
+    if (state.rafId) { cancelAnimationFrame(state.rafId); state.rafId = null; }
     state.loopTimers.forEach(function (t) { clearTimeout(t); });
-    state.loopTimers = [];
+    state.loopTimers.clear();
     state.items.forEach(function (it) {
       if (it.el && it.el.parentNode) it.el.parentNode.removeChild(it.el);
     });
@@ -365,7 +380,7 @@
   function bindUI() {
     const summonBtn = document.getElementById("xmiIOLVideoSummon");
     if (summonBtn) {
-      summonBtn.addEventListener("click", function () {
+      addListener(summonBtn, "click", function () {
         if (state.running) {
           stop();
           summonBtn.textContent = "召喚";
@@ -378,7 +393,7 @@
 
     const countInput = document.getElementById("xmiIOLVideoCount");
     if (countInput) {
-      countInput.addEventListener("input", function () {
+      addListener(countInput, "input", function () {
         let v = parseInt(countInput.value, 10);
         if (isNaN(v)) v = 1;
         v = Math.max(1, Math.min(50, v));
@@ -402,7 +417,7 @@
 
     const durInput = document.getElementById("xmiIOLVideoDuration");
     if (durInput) {
-      durInput.addEventListener("change", function () {
+      addListener(durInput, "change", function () {
         let v = parseFloat(durInput.value);
         if (isNaN(v)) v = 10;
         v = Math.max(0.1, Math.min(600, v));
@@ -413,7 +428,7 @@
 
     const speedInput = document.getElementById("xmiIOLVideoSpeed");
     if (speedInput) {
-      speedInput.addEventListener("input", function () {
+      addListener(speedInput, "input", function () {
         let v = parseInt(speedInput.value, 10);
         if (isNaN(v)) v = 20;
         v = Math.max(1, Math.min(100, v));
@@ -430,7 +445,7 @@
 
     const resetBtn = document.getElementById("xmiIOLVideoSpeedReset");
     if (resetBtn) {
-      resetBtn.addEventListener("click", function () {
+      addListener(resetBtn, "click", function () {
         state.speed = 20;
         syncUI();
       });
@@ -455,7 +470,11 @@
   function setupAvatarObserver() {
     const avatar = document.querySelector(".avatar__AvatarContainer");
     if (!avatar) {
-      setTimeout(setupAvatarObserver, 500);
+      const t = setTimeout(function () {
+        state.initTimers.delete(t);
+        setupAvatarObserver();
+      }, 500);
+      state.initTimers.add(t);
       return;
     }
     if (state.avatarObserver) {
@@ -501,8 +520,26 @@
     stop();
     if (state.avatarObserver) { state.avatarObserver.disconnect(); state.avatarObserver = null; }
     if (state.avatarParentObserver) { state.avatarParentObserver.disconnect(); state.avatarParentObserver = null; }
-    window.__xmiIOLVideoInit = false;
-    delete window[STATE_KEY];
+    state.listeners.forEach(function (l) {
+      try { l.target.removeEventListener(l.type, l.fn, l.opts); } catch (e) {}
+    });
+    state.listeners = [];
+    if (state.domReadyListener) {
+      document.removeEventListener("DOMContentLoaded", state.domReadyListener);
+      state.domReadyListener = null;
+    }
+    if (state.resizeListener) {
+      window.removeEventListener("resize", state.resizeListener);
+      state.resizeListener = null;
+    }
+    state.initTimers.forEach(function (t) { clearTimeout(t); });
+    state.initTimers.clear();
+    state.rescheduleTimers.forEach(function (t) { clearTimeout(t); });
+    state.rescheduleTimers.clear();
+    state.loopTimers.forEach(function (t) { clearTimeout(t); });
+    state.loopTimers.clear();
+    if (state.rafId) { cancelAnimationFrame(state.rafId); state.rafId = null; }
+    delete window.__xmiIOLVideoState;
     ["xmiIOLVideoPanel", "xmiIOLVideoLayer", "xmiIOLVideoStyle", "xmiIOLVideoScript"]
       .forEach(function (id) {
         const el = document.getElementById(id);
@@ -518,15 +555,20 @@
     updateStatus("停止中");
     setupAvatarObserver();
     adjustPosition();
+    state.resizeListener = adjustPosition;
+    window.addEventListener("resize", state.resizeListener);
+    const t = setTimeout(function () {
+      state.initTimers.delete(t);
+      adjustPosition();
+    }, 500);
+    state.initTimers.add(t);
   }
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
+    state.domReadyListener = init;
+    document.addEventListener("DOMContentLoaded", state.domReadyListener);
   } else {
     init();
   }
-
-  window.addEventListener("resize", adjustPosition);
-  setTimeout(adjustPosition, 500);
 })();
 </script>

@@ -23,9 +23,6 @@
   var MAX_FRAMES = COLS * COLS;
   var FPS = 60;
 
-  // フォールバック候補の最大数（fail + low の2つ）
-  var MAX_FALLBACK_CANDIDATES = 2;
-
   function isAllowedSheetSize(w, h) {
     return w === h && SHEET_SIZES.indexOf(w) !== -1;
   }
@@ -721,8 +718,8 @@
   }
 
   // ===== フォールバック候補の生成 =====
-  // 通常端末(high): fallback_fail → fallback_low
-  // 低性能端末(low): fallback_low → fallback_fail
+  // high モード: fallback_fail のみ
+  // low  モード: fallback_low のみ（無ければ fallback_fail）
   function buildFallbackCandidates(url, sheetKey) {
     if (!url) return [];
     if (!isKtx2Url(url)) return [];
@@ -732,17 +729,19 @@
     }
 
     var list = SHEETS[sheetKey].fallbacks; // [fail, low] の順
-    var ordered;
+    var failUrl = list[0] || null;
+    var lowUrl = list[1] || null;
+
     if (isLowMode()) {
-      ordered = [];
-      if (list[1]) ordered.push({ url: list[1], role: 'low' });
-      if (list[0]) ordered.push({ url: list[0], role: 'fail' });
+      // low: fallback_low があればそれだけ。無ければ fallback_fail。
+      if (lowUrl) return [{ url: lowUrl, role: 'low' }];
+      if (failUrl) return [{ url: failUrl, role: 'fail' }];
+      return [];
     } else {
-      ordered = [];
-      if (list[0]) ordered.push({ url: list[0], role: 'fail' });
-      if (list[1]) ordered.push({ url: list[1], role: 'low' });
+      // high: fallback_fail のみ（fallback_low は使わない）
+      if (failUrl) return [{ url: failUrl, role: 'fail' }];
+      return [];
     }
-    return ordered.slice(0, MAX_FALLBACK_CANDIDATES);
   }
 
   // ===== 有効スケールの取得 =====
@@ -767,10 +766,9 @@
     var candidates = buildFallbackCandidates(url, sheetKey);
     var chain = [];
 
-    // low モードで fallback_low が指定されている場合のみ KTX2 をスキップ
-    var hasLowFallback = isLowMode() && candidates.length > 0 &&
-      SHEETS[sheetKey] && Array.isArray(SHEETS[sheetKey].fallbacks) &&
-      SHEETS[sheetKey].fallbacks.length >= 2 && !!SHEETS[sheetKey].fallbacks[1];
+    // low モードで fallback_low が存在する場合のみ KTX2 をスキップ
+    var hasLowFallback = isLowMode() && candidates.length === 1 &&
+      candidates[0].role === 'low';
 
     if (!hasLowFallback) {
       chain.push({
@@ -1353,11 +1351,10 @@
         var curTileW = st.tileW;
         var curTileH = st.tileH;
 
-        // ===== 死亡モーション：die→idle 遷移を正しく行うよう修正 =====
+        // ===== 死亡モーション：die→idle 遷移を正しく行う =====
         if (name === 'deathMiddleLayer' && st.idleTextures) {
           if (node.visible) {
             if (st.dieStage === 'die') {
-              // die ステージはモジュロせず累積加算（終端判定を有効にする）
               st.frameIndex += dt * FPS;
               if (st.frameIndex >= st.frames) {
                 // die 終了 → idle へ遷移（このフレームで idle[0] を表示）
@@ -1795,7 +1792,7 @@
   rowProfile.appendChild(profileSelect);
   islandProfile.appendChild(rowProfile);
 
-  // ===== High/Low モード選択（追加） =====
+  // ===== High/Low モード選択 =====
   var rowMode = makeRow();
   rowMode.appendChild(makeLabel('画質モード'));
   var modeSelect = makeSelect();
@@ -2012,7 +2009,6 @@
       allowedSheetSizes: SHEET_SIZES,
       cols: COLS,
       maxFrames: MAX_FRAMES,
-      maxFallbackCandidates: MAX_FALLBACK_CANDIDATES,
       get lowEndDevice() { return isLowMode(); }
     }
   };

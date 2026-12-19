@@ -715,8 +715,6 @@
   }
 
   // ===== フォールバック候補の生成 =====
-  // high: fallback_fail のみ
-  // low : fallback_low があればそれのみ、無ければ fallback_fail
   function buildFallbackCandidates(url, sheetKey) {
     if (!url) return [];
     if (!isKtx2Url(url)) return [];
@@ -725,7 +723,7 @@
       return [];
     }
 
-    var list = SHEETS[sheetKey].fallbacks; // [fail, low] の順
+    var list = SHEETS[sheetKey].fallbacks;
     var failUrl = list[0] || null;
     var lowUrl = list[1] || null;
 
@@ -1196,7 +1194,6 @@
 
     var prebuilt = [];
     for (var name in SHEETS) {
-      // dieIdle は deathMiddleLayer の内部状態。単体ノード注入はしない。
       if (name === 'dieIdle') continue;
       var node = find(pp, name);
       if (!node || !sources[name]) continue;
@@ -1298,7 +1295,7 @@
         if (foundP && isAlive(foundP)) {
           hideNodes(foundP);
           for (var name in SHEETS) {
-            if (name === 'dieIdle') continue; // dieIdle は deathMiddleLayer 内で扱う
+            if (name === 'dieIdle') continue;
             var st = injectState.nodes[name];
             if (!st || !isAlive(st.node) || !isInContainer(st.node, foundP)) {
               var newSt = injectNode(foundP, name, st || null, sources);
@@ -1347,7 +1344,6 @@
         var curTileW = st.tileW;
         var curTileH = st.tileH;
 
-        // ===== 死亡モーション：die→idle 遷移を正しく行う =====
         if (name === 'deathMiddleLayer' && st.idleTextures) {
           if (node.visible) {
             if (st.dieStage === 'die') {
@@ -1589,7 +1585,6 @@
         fallbacks: collectFallbacks('die_idle')
       };
       if (DIE_IDLE.scaleLow <= 0) delete DIE_IDLE.scaleLow;
-      // ★ SHEETS にも登録（loadSpriteSource / buildFallbackCandidates / getEffectiveScale が参照するため）
       SHEETS.dieIdle = DIE_IDLE;
       fileMap.dieIdle = resolveUrl(profile.die_idle);
       SHEET_OFFSETS.dieIdle = {
@@ -1788,7 +1783,6 @@
   rowProfile.appendChild(profileSelect);
   islandProfile.appendChild(rowProfile);
 
-  // ===== High/Low モード選択 =====
   var rowMode = makeRow();
   rowMode.appendChild(makeLabel('画質モード'));
   var modeSelect = makeSelect();
@@ -2008,4 +2002,253 @@
       get lowEndDevice() { return isLowMode(); }
     }
   };
+
+  // ===================================================================
+  // ===== Debug Port (console only) ================================
+  // ===================================================================
+  window.__xmiIOLAvatarDebug = {
+    version: '1.0.0',
+
+    // ---- 状態ゲッター（常に現在の参照を返す）----
+    getSHEETS: function () { return SHEETS; },
+    getSHEET_OFFSETS: function () { return SHEET_OFFSETS; },
+    getCurrentAvatar: function () { return currentAvatar; },
+    getProfiles: function () { return profiles; },
+    getLoadedProfiles: function () { return window.__xmiIOLAvatarLoadedProfiles; },
+    getInjectState: function () { return injectState; },
+    getSources: function () { return window.__amiyaBitmaps; },
+    getDIE_IDLE: function () { return DIE_IDLE; },
+    getMyPlayerName: getMyPlayerName,
+    getMode: function () { return modeOverride || 'auto'; },
+    isLowMode: isLowMode,
+    isKtx2Url: isKtx2Url,
+
+    // ---- 関数エクスポート（手動呼び出し用）----
+    buildFallbackCandidates: buildFallbackCandidates,
+    buildSheetsFromProfile: buildSheetsFromProfile,
+    parseAvatarYaml: parseAvatarYaml,
+    fetchAvatarYaml: fetchAvatarYaml,
+    applyAvatarProfile: applyAvatarProfile,
+    loadProfiles: loadProfiles,
+    resolveUrl: resolveUrl,
+
+    // ---- 1. 全状態をダンプ ----
+    dump: function () {
+      var out = {
+        mode: modeOverride || 'auto',
+        effectiveMode: isLowMode() ? 'low' : 'high',
+        LOW_END_DEVICE_AUTO: LOW_END_DEVICE_AUTO,
+        myPlayerName: getMyPlayerName(),
+        sheetKeys: Object.keys(SHEETS),
+        SHEET_OFFSETS: SHEET_OFFSETS,
+        DIE_IDLE: DIE_IDLE,
+        NAME_OFFSET_Y: NAME_OFFSET_Y,
+        currentAvatar_title: currentAvatar && currentAvatar.title,
+        currentAvatar_url: currentAvatar && currentAvatar.url,
+        currentAvatar_keys: currentAvatar ? Object.keys(currentAvatar) : null,
+        currentAvatar: currentAvatar,
+        loadedProfiles_count: (window.__xmiIOLAvatarLoadedProfiles || []).length,
+        loadedProfiles_keys: (window.__xmiIOLAvatarLoadedProfiles || []).map(function (p) {
+          return p ? Object.keys(p) : null;
+        }),
+        sources_loaded: window.__amiyaBitmaps ? Object.keys(window.__amiyaBitmaps) : null,
+        injectState: injectState ? {
+          alive: injectState.alive,
+          nodes: Object.keys(injectState.nodes || {}),
+          sources: injectState.sources ? Object.keys(injectState.sources) : null
+        } : null,
+        profiles: profiles
+      };
+      out.SHEETS = {};
+      for (var k in SHEETS) {
+        if (!SHEETS.hasOwnProperty(k)) continue;
+        out.SHEETS[k] = {
+          file: SHEETS[k].file,
+          frames: SHEETS[k].frames,
+          scale: SHEETS[k].scale,
+          scaleLow: SHEETS[k].scaleLow,
+          fallbacks: SHEETS[k].fallbacks,
+          fallbacksLen: Array.isArray(SHEETS[k].fallbacks) ? SHEETS[k].fallbacks.length : null
+        };
+      }
+      console.log('[xmiIOL avatar debug] dump:', out);
+      return out;
+    },
+
+    // ---- 2. die_idle の集中診断 ----
+    testDieIdle: function () {
+      console.log('%c===== die_idle diagnosis =====', 'color:#0369a1;font-weight:bold');
+      console.log('[dbg] SHEETS keys:', Object.keys(SHEETS));
+      console.log('[dbg] SHEETS.dieIdle:', SHEETS.dieIdle);
+      console.log('[dbg] SHEETS.dieIdle?.fallbacks:', SHEETS.dieIdle && SHEETS.dieIdle.fallbacks);
+      console.log('[dbg] DIE_IDLE:', DIE_IDLE);
+      console.log('[dbg] currentAvatar:', currentAvatar);
+      if (currentAvatar) {
+        console.log('[dbg] profile.die_idle:', currentAvatar.die_idle);
+        console.log('[dbg] profile.die_idle_fallback_fail:', currentAvatar.die_idle_fallback_fail);
+        console.log('[dbg] profile.die_idle_fallback_low:', currentAvatar.die_idle_fallback_low);
+        console.log('[dbg] profile keys:', Object.keys(currentAvatar));
+      }
+      if (SHEETS.dieIdle) {
+        var c = buildFallbackCandidates(SHEETS.dieIdle.file, 'dieIdle');
+        console.log('[dbg] buildFallbackCandidates(dieIdle) =', c);
+        console.log('[dbg] hasLowFallback =',
+          isLowMode() && c.length === 1 && c[0].role === 'low');
+      } else {
+        console.log('[dbg] SHEETS.dieIdle が存在しない → 候補が空になり KTX2 失敗');
+      }
+      if (window.__amiyaBitmaps) {
+        console.log('[dbg] loaded sources:', Object.keys(window.__amiyaBitmaps));
+        console.log('[dbg] dieIdle source:', window.__amiyaBitmaps.dieIdle);
+      }
+      return {
+        sheetKeys: Object.keys(SHEETS),
+        hasDieIdleSheet: !!SHEETS.dieIdle,
+        dieIdleFallbacks: SHEETS.dieIdle && SHEETS.dieIdle.fallbacks,
+        profileHasDieIdle: !!(currentAvatar && currentAvatar.die_idle),
+        profileHasDieIdleFallbackLow: !!(currentAvatar && currentAvatar.die_idle_fallback_low),
+        profileHasDieIdleFallbackFail: !!(currentAvatar && currentAvatar.die_idle_fallback_fail)
+      };
+    },
+
+    // ---- 3. 全シートを表形式で一覧 ----
+    testAllSheets: function () {
+      var results = {};
+      for (var k in SHEETS) {
+        if (!SHEETS.hasOwnProperty(k)) continue;
+        var c = buildFallbackCandidates(SHEETS[k].file, k);
+        results[k] = {
+          file: SHEETS[k].file,
+          frames: SHEETS[k].frames,
+          fallbacksLen: Array.isArray(SHEETS[k].fallbacks) ? SHEETS[k].fallbacks.length : 0,
+          candidates: c,
+          hasLowFallback: isLowMode() && c.length === 1 && c[0].role === 'low',
+          loaded: !!(window.__amiyaBitmaps && window.__amiyaBitmaps[k]),
+          loadedType: window.__amiyaBitmaps && window.__amiyaBitmaps[k] ? window.__amiyaBitmaps[k].type : null,
+          loadedRole: window.__amiyaBitmaps && window.__amiyaBitmaps[k] ? window.__amiyaBitmaps[k].role : null
+        };
+      }
+      console.table(results);
+      return results;
+    },
+
+    // ---- 4. profile から SHEETS を再構築して確認 ----
+    testBuildSheets: function (profile) {
+      if (!profile) profile = currentAvatar;
+      if (!profile) { console.warn('[dbg] no profile'); return null; }
+      var fileMap = buildSheetsFromProfile(profile);
+      var out = {
+        fileMapKeys: Object.keys(fileMap),
+        fileMap: fileMap,
+        SHEETSKeys: Object.keys(SHEETS),
+        SHEETS_dieIdle: SHEETS.dieIdle
+      };
+      console.log('[dbg] buildSheetsFromProfile result:', out);
+      return out;
+    },
+
+    // ---- 5. YAML テキストをパースして検証 ----
+    parseYamlTest: function (text) {
+      var parsed = parseAvatarYaml(text);
+      console.log('[dbg] parsed:', parsed);
+      console.log('[dbg] keys:', Object.keys(parsed));
+      if (parsed.die_idle === undefined) {
+        console.warn('[dbg] die_idle がパース結果に含まれていない！');
+        var lines = String(text).split(/\r?\n/);
+        lines.forEach(function (line, i) {
+          if (line.indexOf('die_idle') !== -1) {
+            console.log('[dbg] line ' + (i + 1) + ': ' + JSON.stringify(line));
+          }
+        });
+      }
+      return parsed;
+    },
+
+    // ---- 6. 現在の avatar を no-store で再取得・再適用 ----
+    reapplyWithNoCache: function () {
+      if (!currentAvatar || !currentAvatar.url) {
+        console.warn('[dbg] currentAvatar.url is null');
+        return;
+      }
+      var avatarUrl = currentAvatar.url;
+      var title = currentAvatar.title;
+      console.log('[dbg] re-fetching (no-store):', avatarUrl);
+      if (window.__xmiIOLAvatarLoadedProfiles) {
+        delete window.__xmiIOLAvatarLoadedProfiles;
+      }
+      return fetch(avatarUrl, { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+      }).then(function (text) {
+        var fresh = parseAvatarYaml(text);
+        fresh.title = title;
+        fresh.url = avatarUrl;
+        console.log('[dbg] fresh profile:', fresh);
+        console.log('[dbg] fresh keys:', Object.keys(fresh));
+        console.log('[dbg] fresh.die_idle:', fresh.die_idle);
+        console.log('[dbg] fresh.die_idle_fallback_low:', fresh.die_idle_fallback_low);
+        applyAvatarProfile(fresh, statusEl);
+        return fresh;
+      }).catch(function (e) {
+        console.error('[dbg] re-fetch failed:', e);
+        throw e;
+      });
+    },
+
+    // ---- 7. 全プロファイルキャッシュを消して最初からやり直す ----
+    reloadEverything: function () {
+      console.log('[dbg] clearing caches and reloading everything...');
+      try {
+        if (window.__xmiIOLAvatarLoadedProfiles) delete window.__xmiIOLAvatarLoadedProfiles;
+      } catch (e) {}
+      currentAvatar = null;
+      profiles = [];
+      refreshProfileSelect();
+      return loadProfiles();
+    },
+
+    // ---- 8. URL を直接 fetch して状態確認 ----
+    testFetch: function (url) {
+      return fetch(url, { cache: 'no-store' }).then(function (r) {
+        console.log('[dbg] fetch', url, '→', r.status,
+          'content-length=' + r.headers.get('content-length'));
+        return r;
+      }).catch(function (e) {
+        console.error('[dbg] fetch failed:', url, e);
+        throw e;
+      });
+    },
+
+    // ---- 9. 手動で profile を適用（任意の profile object）----
+    applyProfileManual: function (profile) {
+      if (!profile) { console.warn('[dbg] no profile'); return; }
+      console.log('[dbg] applying profile manually:', profile);
+      applyAvatarProfile(profile, statusEl);
+    }
+  };
+
+  // エイリアス
+  window.__xmiIOLAvatar.debug = window.__xmiIOLAvatarDebug;
+
+  // 既存ポートにも SHEETS ゲッターを生やす
+  try {
+    Object.defineProperty(window.__xmiIOLAvatar, 'SHEETS', {
+      configurable: true,
+      get: function () { return SHEETS; }
+    });
+    Object.defineProperty(window.__xmiIOLAvatar, 'currentAvatar', {
+      configurable: true,
+      get: function () { return currentAvatar; }
+    });
+    Object.defineProperty(window.__xmiIOLAvatar, 'injectState', {
+      configurable: true,
+      get: function () { return injectState; }
+    });
+  } catch (e) {}
+
+  console.log('%c[xmiIOL avatar] Debug port ready.', 'color:#0369a1;font-weight:bold');
+  console.log('%c  Try: __xmiIOLAvatarDebug.testDieIdle()', 'color:#0369a1');
+  console.log('%c       __xmiIOLAvatarDebug.testAllSheets()', 'color:#0369a1');
+  console.log('%c       __xmiIOLAvatarDebug.dump()', 'color:#0369a1');
+  console.log('%c       __xmiIOLAvatarDebug.reapplyWithNoCache()', 'color:#0369a1');
 })();

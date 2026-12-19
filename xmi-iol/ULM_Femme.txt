@@ -11,10 +11,10 @@
   /* ---------- 設定 ---------- */
 
   var S = {
-    count: 1,
-    duration: 10,
+    count: 50,
+    duration: 60,
     speed: 50,
-    height: 120,
+    offset: 5,
     random: false,
 
     items: [],
@@ -50,9 +50,6 @@
   var BAR_SELECTOR =
     '[data-functional-selector="controller-bottom-bar"]';
 
-  var WALKING_SELECTOR =
-    '[data-functional-selector="theme-wrapper-walking"]';
-
   /* ---------- フォント ---------- */
 
   function ensureFont() {
@@ -85,7 +82,7 @@
         bottom: 60px;
         overflow: hidden;
         pointer-events: none;
-        z-index: 99;
+        z-index: 1;
         display: none;
       }
 
@@ -201,13 +198,10 @@
       #FemmeOverviewRoot .danger {
         width: 100%;
         color: #b91c1c;
-        border-color: rgba(185,28,28,.35);
       }
 
       #FemmeOverviewRoot .random-active {
         color: #0369a1;
-        border-color: rgba(3,105,161,.4);
-        background: rgba(224,242,254,.65);
       }
     `;
 
@@ -386,20 +380,11 @@
     };
   }
 
-  function lowerWalkingLayer() {
-    var kahootLayer = document.querySelector(WALKING_SELECTOR);
-    if (kahootLayer) {
-      kahootLayer.style.zIndex = '2';
-    }
-  }
-
   function adjustPosition() {
     if (S.destroyed) return;
 
     var layer = ensureLayer();
     var info = getVisibleBar();
-
-    lowerWalkingLayer();
 
     /* バーが存在しない・非表示ならオーバーレイも非表示 */
 
@@ -411,31 +396,18 @@
     }
 
     var rect = info.rect;
-    var style = info.style;
 
     /*
       バーの高さを基準に位置調整。
-      5px 下方向へ移動。
+      offset の分だけ下方向へ移動。
     */
 
     var originalBottom = rect.height + 2;
-    var newBottom = originalBottom - 5;
+    var newBottom = originalBottom - S.offset;
 
     layer.style.bottom = newBottom + 'px';
 
-    /*
-      下部バーより確実に上になる z-index。
-      バーの z-index が数値で取得できない場合は 100。
-      walking レイヤーは 2 に下げてあるので、それより上なら良い。
-    */
-
-    var barZ = parseInt(style.zIndex, 10);
-
-    if (Number.isNaN(barZ)) {
-      layer.style.zIndex = '100';
-    } else {
-      layer.style.zIndex = String(barZ + 1);
-    }
+    layer.style.zIndex = '1';
 
     layer.style.display = 'block';
 
@@ -551,7 +523,7 @@
     var layer = ensureLayer();
     var rect = layer.getBoundingClientRect();
 
-    var height = S.height;
+    var height = 120;
     var width = 200;
 
     if (S.video && S.video.videoWidth && S.video.videoHeight) {
@@ -812,12 +784,12 @@
     var count = document.getElementById('FemmeOverviewCount');
     var duration = document.getElementById('FemmeOverviewDuration');
     var speed = document.getElementById('FemmeOverviewSpeed');
-    var height = document.getElementById('FemmeOverviewHeight');
+    var offset = document.getElementById('FemmeOverviewOffset');
 
     if (count) count.value = S.count;
     if (duration) duration.value = S.duration;
     if (speed) speed.value = S.speed;
-    if (height) height.value = S.height;
+    if (offset) offset.value = S.offset;
 
     updateStatus();
   }
@@ -893,14 +865,14 @@
 
   createRow(
     '同時表示数',
-    createInput('FemmeOverviewCount', 'range', 1, 1, 50, 1)
+    createInput('FemmeOverviewCount', 'range', 50, 1, 50, 1)
   );
 
   /* 表示時間 */
 
   createRow(
     '表示時間（秒）',
-    createInput('FemmeOverviewDuration', 'number', 10, 0.1, 600, 0.1)
+    createInput('FemmeOverviewDuration', 'number', 60, 0.1, 600, 0.1)
   );
 
   /* 移動速度 */
@@ -910,11 +882,11 @@
     createInput('FemmeOverviewSpeed', 'range', 50, 1, 100, 1)
   );
 
-  /* 高さ */
+  /* オフセット */
 
   createRow(
-    '高さ（px）',
-    createInput('FemmeOverviewHeight', 'number', 120, 20, 1000, 1)
+    'オフセット（px）',
+    createInput('FemmeOverviewOffset', 'number', 5, 0, 200, 1)
   );
 
   /* ランダム召喚 */
@@ -942,7 +914,7 @@
 
   createRow(
     '表示状態',
-    createValue('FemmeOverviewStatus', '0 / 1 体')
+    createValue('FemmeOverviewStatus', '0 / 50 体')
   );
 
   root.appendChild(island);
@@ -990,7 +962,7 @@
     function (e) {
       var v = parseFloat(e.target.value);
 
-      if (isNaN(v)) v = 10;
+      if (isNaN(v)) v = 60;
 
       S.duration = Math.max(0.1, Math.min(600, v));
 
@@ -1011,25 +983,18 @@
   );
 
   addListener(
-    document.getElementById('FemmeOverviewHeight'),
+    document.getElementById('FemmeOverviewOffset'),
     'change',
     function (e) {
-      var v = parseFloat(e.target.value);
+      var v = parseInt(e.target.value, 10);
 
-      if (isNaN(v)) v = 120;
+      if (isNaN(v)) v = 5;
 
-      S.height = Math.max(20, Math.min(1000, v));
+      S.offset = Math.max(0, Math.min(200, v));
 
-      e.target.value = S.height;
+      e.target.value = S.offset;
 
-      S.items.forEach(function (item) {
-        var ratio = item.width / item.height;
-        item.height = S.height;
-        item.width = S.height * ratio;
-
-        var layerRect = S.layer.getBoundingClientRect();
-        item.y = Math.max(0, layerRect.height - item.height);
-      });
+      adjustPosition();
     }
   );
 

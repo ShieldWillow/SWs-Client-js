@@ -1,17 +1,29 @@
-idle: amiya/sprite_sheet_relax.png
-idle_frame: 45
-idle_Scale: 1.0
+idle: amiya/Amiya_Relax.png
+idle_fallback_low: amiya/Amiya_Relax_low.png
+idle_frame: 35
+idle_Scale: 1.75
+idle_Scale_Low: 3.5
+idle_offset_y: 210
 
-walk: amiya/sprite_sheet_walk_R.png
-walk_frame: 45
-walk_Scale: 1.0
+walk: amiya/Amiya_Move.png
+walk_fallback_low: amiya/Amiya_Move_low.png
+walk_frame: 52
+walk_Scale: 1.75
+walk_Scale_Low: 3.5
+walk_offset_y: 210
 
-die: amiya/sprite_sheet_die.png
-die_frame: 50
-die_Scale: 1.0
+die: amiya/Amiya_Die.png
+die_fallback_low: amiya/Amiya_Die_low.png
+die_frame: 41
+die_Scale: 1.75
+die_Scale_Low: 3.5
+die_offset_y: 210
 
-die_idle: amiya/sprite_sheet_die_idle.png
-die_idle_frame: 30
-die_idle_Scale: 1.0
+die_idle: amiya/Amiya_Stun.png
+die_idle_fallback_low: amiya/Amiya_Stun_low.png
+die_idle_frame: 26
+die_idle_Scale: 1.75
+die_idle_Scale_Low: 3.5
+die_idle_offset_y: 210
 
 Name_Height: -105

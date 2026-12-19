@@ -48,12 +48,6 @@
       '#FemmeOverviewRoot .row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;}',
       '#FemmeOverviewRoot .row-label{font-size:12px;color:#475569;letter-spacing:0.02em;}',
 
-      /* スイッチ */
-      '#FemmeOverviewRoot .switch{flex:0 0 auto;width:40px;height:22px;border-radius:4px;border:1px solid rgba(30,41,59,0.16);background:rgba(255,255,255,0.55);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);position:relative;cursor:pointer;padding:0;transition:background .2s;outline:none;}',
-      '#FemmeOverviewRoot .switch-knob{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:4px;background:#1e293b;transition:left .2s,background .2s;}',
-      '#FemmeOverviewRoot .switch.on .switch-knob{left:20px;background:#0369a1;}',
-      '#FemmeOverviewRoot .switch.on{background:rgba(255,255,255,0.75);}',
-
       /* 数値入力 */
       '#FemmeOverviewRoot .glass-num{width:72px;box-sizing:border-box;padding:4px 6px;border-radius:4px;border:1px solid rgba(30,41,59,0.16);background:rgba(255,255,255,0.55);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:#1e293b;font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif;text-align:right;}',
 
@@ -67,6 +61,11 @@
       '#FemmeOverviewRoot .glass-btn{flex:0 0 auto;min-height:28px;padding:5px 12px;border:1px solid rgba(30,41,59,0.16);border-radius:4px;background:rgba(255,255,255,0.55);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:#1e293b;font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,transform .1s;outline:none;}',
       '#FemmeOverviewRoot .glass-btn:hover{background:rgba(255,255,255,0.75);}',
       '#FemmeOverviewRoot .glass-btn:active{transform:scale(0.97);}',
+
+      /* 主要ボタン */
+      '#FemmeOverviewRoot .glass-btn-primary{width:100%;min-height:32px;padding:8px 14px;border:1px solid rgba(30,41,59,0.16);border-radius:4px;background:rgba(255,255,255,0.55);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:#0369a1;font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:13px;cursor:pointer;transition:background .2s,transform .1s;outline:none;}',
+      '#FemmeOverviewRoot .glass-btn-primary:hover{background:rgba(255,255,255,0.75);}',
+      '#FemmeOverviewRoot .glass-btn-primary:active{transform:scale(0.98);}',
 
       /* ステータス */
       '#FemmeOverviewRoot .status{font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;}'
@@ -160,11 +159,10 @@
   }
 
   /* ---------- 開始・停止 ---------- */
-  function setSwitch(on) {
-    var sw = document.getElementById('FemmeOverviewSummon');
-    if (!sw) return;
-    sw.classList.toggle('on', !!on);
-    sw.setAttribute('aria-checked', on ? 'true' : 'false');
+  function setSummonLabel() {
+    var btn = document.getElementById('FemmeOverviewSummon');
+    if (!btn) return;
+    btn.textContent = S.running ? '停止' : '召喚';
   }
 
   function start() {
@@ -179,7 +177,7 @@
     }
     S.rafId = requestAnimationFrame(tick);
     updateStatus('実行中');
-    setSwitch(true);
+    setSummonLabel();
   }
 
   function stop() {
@@ -192,7 +190,7 @@
     });
     S.items = [];
     updateStatus('停止中');
-    setSwitch(false);
+    setSummonLabel();
   }
 
   function updateStatus(text) {
@@ -222,13 +220,14 @@
     }
     var durInput = document.getElementById('FemmeOverviewDuration');
     if (durInput) durInput.value = S.duration;
+    setSummonLabel();
   }
 
   /* ---------- イベント ---------- */
   function bindUI() {
-    var sw = document.getElementById('FemmeOverviewSummon');
-    if (sw) {
-      addListener(sw, 'click', function () {
+    var btn = document.getElementById('FemmeOverviewSummon');
+    if (btn) {
+      addListener(btn, 'click', function () {
         if (S.running) stop(); else start();
       });
     }
@@ -360,22 +359,14 @@
   var root = document.createElement('div');
   root.id = 'FemmeOverviewRoot';
 
-  /* アイランド1：召喚トグル */
+  /* アイランド1：召喚ボタン */
   var island1 = makeIsland();
-  var r1 = makeRow();
-  r1.appendChild(makeLabel('召喚'));
-  var sw = document.createElement('button');
-  sw.className = 'switch';
-  sw.id = 'FemmeOverviewSummon';
-  sw.type = 'button';
-  sw.setAttribute('role', 'switch');
-  sw.setAttribute('aria-checked', 'false');
-  sw.setAttribute('aria-label', '召喚');
-  var knob = document.createElement('span');
-  knob.className = 'switch-knob';
-  sw.appendChild(knob);
-  r1.appendChild(sw);
-  island1.appendChild(r1);
+  var summonBtn = document.createElement('button');
+  summonBtn.className = 'glass-btn-primary';
+  summonBtn.id = 'FemmeOverviewSummon';
+  summonBtn.type = 'button';
+  summonBtn.textContent = '召喚';
+  island1.appendChild(summonBtn);
   root.appendChild(island1);
 
   /* アイランド2：同時表示数 */
@@ -441,7 +432,7 @@
     bindUI();
     syncUI();
     updateStatus('停止中');
-    setSwitch(false);
+    setSummonLabel();
     adjustPosition();
     S.resizeListener = adjustPosition;
     window.addEventListener('resize', S.resizeListener);

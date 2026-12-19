@@ -29,24 +29,24 @@
     return w === h && SHEET_SIZES.indexOf(w) !== -1;
   }
 
-  // ===== 端末性能の自動判定 =====
-  // navigator.deviceMemory は 0.25 / 0.5 / 1 / 2 / 4 / 8 の離散値を返す仕様。
-  // 8 が上限でキャップされるため、8 より大きい値は返らない。
-  // 4GB 以下を低性能端末とみなす。
+  // ===== 端末性能の自動判定（OS ベース） =====
+  // iPad / iPhone / iPod / Android → low
+  // Windows / Macintosh / Linux / X11 → default
+  // 判定不能 → deviceMemory <= 4 にフォールバック
   var LOW_END_DEVICE = (function () {
     try {
+      var ua = navigator.userAgent || '';
+      if (/iPad|iPhone|iPod|Android/i.test(ua)) return true;
+      if (/Windows|Macintosh|Linux|X11/i.test(ua)) return false;
       var mem = navigator.deviceMemory;
-      if (typeof mem === 'number' && isFinite(mem)) {
-        return mem <= 4;
-      }
+      if (typeof mem === 'number' && isFinite(mem)) return mem <= 4;
     } catch (e) {}
     return false;
   })();
 
-  console.log('[xmiIOL avatar] 端末性能判定: ' +
-    (LOW_END_DEVICE ? '低性能 (deviceMemory <= 4GB)' : '通常') +
-    ' / deviceMemory=' + (navigator.deviceMemory || 'unknown') +
-    ' (deviceMemory は 8 でキャップされる)');
+  console.log('[xmiIOL avatar] 端末判定: ' +
+    (LOW_END_DEVICE ? 'low (モバイル系)' : 'default (デスクトップ系)') +
+    ' / UA=' + (navigator.userAgent || 'unknown'));
 
   // ===== WSフック =====
   var myPlayerName = null;
@@ -708,10 +708,8 @@
   }
 
   // ===== フォールバック候補の生成 =====
-  // 端末性能で優先順位を切り替える:
-  //   通常端末:   fallback_fail(role=fail) → fallback_low(role=low)
-  //   低性能端末: fallback_low(role=low) → fallback_fail(role=fail)
-  // 各候補に role を持たせる。low の時だけ Scale_Low を使う。
+  // 通常端末:   fallback_fail → fallback_low
+  // 低性能端末: fallback_low → fallback_fail
   function buildFallbackCandidates(url, sheetKey) {
     if (!url) return [];
     if (!isKtx2Url(url)) return [];
@@ -735,7 +733,6 @@
   }
 
   // ===== 有効スケールの取得 =====
-  // source が fallback_low 経由なら scaleLow を、そうでなければ scale を返す。
   function getEffectiveScale(sheetDef, source) {
     if (!sheetDef) return 1.0;
     var isLow = !!(source && source.role === 'low');
@@ -757,7 +754,7 @@
     var candidates = buildFallbackCandidates(url, sheetKey);
     var chain = [];
 
-    // 低性能端末で fallback_low が指定されている場合のみ KTX2 をスキップ
+    // low 端末で fallback_low が指定されている場合のみ KTX2 をスキップ
     var hasLowFallback = LOW_END_DEVICE && candidates.length > 0 &&
       SHEETS[sheetKey] && Array.isArray(SHEETS[sheetKey].fallbacks) &&
       SHEETS[sheetKey].fallbacks.length >= 2 && !!SHEETS[sheetKey].fallbacks[1];
@@ -772,7 +769,7 @@
         }
       });
     } else {
-      console.log('[xmiIOL avatar] 低性能端末 + fallback_low ありのため KTX2 をスキップします: ' + url);
+      console.log('[xmiIOL avatar] low 端末 + fallback_low ありのため KTX2 をスキップします: ' + url);
     }
 
     candidates.forEach(function (c, i) {
@@ -1161,7 +1158,6 @@
     node.__amiyaFrame = 0;
     applyOffset(node, name);
 
-    // fallback_low 経由なら Scale_Low、それ以外は通常 Scale
     var effectiveScale = getEffectiveScale(SHEETS[name], sources[name]);
     applyScale(node, effectiveScale);
 
@@ -1534,7 +1530,6 @@
 
     var fileMap = {};
 
-    // fallbacks は [fail, low] の順で保持（順序は端末性能で入れ替える）
     function collectFallbacks(prefix) {
       var out = [];
       var failUrl = profile[prefix + '_fallback_fail'];
@@ -1663,7 +1658,7 @@
         statusEl.textContent = '一部読込失敗: ' + failed.join(' / ');
       } else {
         statusEl.textContent = 'プロファイル「' + (profile.title || '') + '」を適用しました' +
-          (LOW_END_DEVICE ? '（低性能端末モード）' : '');
+          (LOW_END_DEVICE ? '（low モード）' : '');
       }
       window.__amiyaBitmaps = sources;
       if (Object.keys(sources).length > 0) {
@@ -1867,7 +1862,7 @@
   islandProfile.appendChild(rowPlayer);
 
   var statusEl = makeStatus();
-  statusEl.textContent = 'プロファイル未読込' + (LOW_END_DEVICE ? '（低性能端末モード）' : '');
+  statusEl.textContent = 'プロファイル未読込' + (LOW_END_DEVICE ? '（low モード）' : '');
   islandProfile.appendChild(statusEl);
   panel.appendChild(islandProfile);
 

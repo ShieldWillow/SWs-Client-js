@@ -1,0 +1,29 @@
+idle: Mon3tr/Mon3tr_Relax.png
+idle_fallback_low: Mon3tr/Mon3tr_Relax_low.png
+idle_frame: 102
+idle_Scale: 1.75
+idle_Scale_Low: 3.5
+idle_offset_y: 210
+
+walk: Mon3tr/Mon3tr_Move.png
+walk_fallback_low: Mon3tr/Mon3tr_Move_low.png
+walk_frame: 67
+walk_Scale: 1.75
+walk_Scale_Low: 3.5
+walk_offset_y: 210
+
+die: Mon3tr/Die.png
+die_fallback_low: Mon3tr/Mon3tr_Die_low.png
+die_frame: 52
+die_Scale: 1.75
+die_Scale_Low: 3.5
+die_offset_y: 210
+
+die_idle: Mon3tr/Mon3tr_Sleep.png
+die_idle_fallback_low: Mon3tr/Mon3tr_Sleep_low.png
+die_idle_frame: 88
+die_idle_Scale: 1.75
+die_idle_Scale_Low: 3.5
+die_idle_offset_y: 210
+
+Name_Height: -80

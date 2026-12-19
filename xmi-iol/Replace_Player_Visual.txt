@@ -8,6 +8,7 @@
   }
 
   var ACTIVE_KEY = '__xmiIOLAvatarActiveProfile';
+  var MODE_OVERRIDE_KEY = '__xmiIOLAvatarModeOverride';
   var BASE_URL = 'https://raw.githubusercontent.com/ShieldWillow/SWs-Client-js/refs/heads/main/xmi-iol/avatar/';
   var CONFIG_URL = 'https://shieldwillow.github.io/SWs-Client-js/xmi-iol/config.yaml';
 
@@ -30,10 +31,7 @@
   }
 
   // ===== 端末性能の自動判定（OS ベース） =====
-  // iPad / iPhone / iPod / Android → low
-  // Windows / Macintosh / Linux / X11 → default
-  // 判定不能 → deviceMemory <= 4 にフォールバック
-  var LOW_END_DEVICE = (function () {
+  var LOW_END_DEVICE_AUTO = (function () {
     try {
       var ua = navigator.userAgent || '';
       if (/iPad|iPhone|iPod|Android/i.test(ua)) return true;
@@ -44,8 +42,23 @@
     return false;
   })();
 
+  // modeOverride: null=自動, 'high', 'low'
+  var modeOverride = null;
+  try {
+    var savedMode = localStorage.getItem(MODE_OVERRIDE_KEY);
+    if (savedMode === 'high' || savedMode === 'low') modeOverride = savedMode;
+  } catch (e) {}
+
+  function isLowMode() {
+    if (modeOverride === 'low') return true;
+    if (modeOverride === 'high') return false;
+    return LOW_END_DEVICE_AUTO;
+  }
+
   console.log('[xmiIOL avatar] 端末判定: ' +
-    (LOW_END_DEVICE ? 'low (モバイル系)' : 'default (デスクトップ系)') +
+    (LOW_END_DEVICE_AUTO ? 'low (モバイル系)' : 'default (デスクトップ系)') +
+    ' / modeOverride=' + (modeOverride || 'auto') +
+    ' / effective=' + (isLowMode() ? 'low' : 'high') +
     ' / UA=' + (navigator.userAgent || 'unknown'));
 
   // ===== WSフック =====
@@ -708,8 +721,8 @@
   }
 
   // ===== フォールバック候補の生成 =====
-  // 通常端末:   fallback_fail → fallback_low
-  // 低性能端末: fallback_low → fallback_fail
+  // 通常端末(high): fallback_fail → fallback_low
+  // 低性能端末(low): fallback_low → fallback_fail
   function buildFallbackCandidates(url, sheetKey) {
     if (!url) return [];
     if (!isKtx2Url(url)) return [];
@@ -720,7 +733,7 @@
 
     var list = SHEETS[sheetKey].fallbacks; // [fail, low] の順
     var ordered;
-    if (LOW_END_DEVICE) {
+    if (isLowMode()) {
       ordered = [];
       if (list[1]) ordered.push({ url: list[1], role: 'low' });
       if (list[0]) ordered.push({ url: list[0], role: 'fail' });
@@ -754,8 +767,8 @@
     var candidates = buildFallbackCandidates(url, sheetKey);
     var chain = [];
 
-    // low 端末で fallback_low が指定されている場合のみ KTX2 をスキップ
-    var hasLowFallback = LOW_END_DEVICE && candidates.length > 0 &&
+    // low モードで fallback_low が指定されている場合のみ KTX2 をスキップ
+    var hasLowFallback = isLowMode() && candidates.length > 0 &&
       SHEETS[sheetKey] && Array.isArray(SHEETS[sheetKey].fallbacks) &&
       SHEETS[sheetKey].fallbacks.length >= 2 && !!SHEETS[sheetKey].fallbacks[1];
 
@@ -769,7 +782,7 @@
         }
       });
     } else {
-      console.log('[xmiIOL avatar] low 端末 + fallback_low ありのため KTX2 をスキップします: ' + url);
+      console.log('[xmiIOL avatar] low モード + fallback_low ありのため KTX2 をスキップします: ' + url);
     }
 
     candidates.forEach(function (c, i) {
@@ -1336,21 +1349,30 @@
         var curTileW = st.tileW;
         var curTileH = st.tileH;
 
+        // ===== 死亡モーション：die→idle 遷移を正しく行うよう修正 =====
         if (name === 'deathMiddleLayer' && st.idleTextures) {
           if (node.visible) {
+            // 死亡アニメーション進行（die ステージはモジュロせず終端判定）
+            if (st.dieStage === 'die') {
+              st.frameIndex += dt * FPS;
+              if (st.frameIndex >= st.frames) {
+                // die 終了 → idle へ遷移
+                st.dieStage = 'idle';
+                st.frameIndex = 0;
+              }
+            }
+
             if (st.dieStage === 'die') {
               curTileW = st.tileW;
               curTileH = st.tileH;
               applyOffset(node, 'deathMiddleLayer');
               applyScale(node, st.scale || 1.0);
               enforceScale(node, st.scale || 1.0);
-              st.frameIndex = (st.frameIndex + dt * FPS) % st.frames;
               frameIdx = Math.floor(st.frameIndex);
               if (frameIdx >= st.frames) frameIdx = st.frames - 1;
-              node.__amiyaFrame = frameIdx;
               tex = st.textures[frameIdx];
-              if (st.frameIndex >= st.frames) { st.dieStage = 'idle'; st.frameIndex = 0; }
             } else {
+              // idle ステージ（ループ）
               curTileW = st.idleTileW || st.tileW;
               curTileH = st.idleTileH || st.tileH;
               applyOffset(node, 'dieIdle');
@@ -1359,10 +1381,11 @@
               st.frameIndex = (st.frameIndex + dt * FPS) % st.idleFrames;
               frameIdx = Math.floor(st.frameIndex);
               if (frameIdx >= st.idleFrames) frameIdx = st.idleFrames - 1;
-              node.__amiyaFrame = frameIdx;
               tex = st.idleTextures[frameIdx];
             }
+            node.__amiyaFrame = frameIdx;
           } else {
+            // 非表示（死亡レイヤーオフ）：次回の死亡に備えてリセット
             curTileW = st.tileW;
             curTileH = st.tileH;
             applyOffset(node, 'deathMiddleLayer');
@@ -1371,6 +1394,7 @@
             if (st.dieStage !== 'die') { st.dieStage = 'die'; st.frameIndex = 0; }
             frameIdx = 0;
             tex = st.textures[0];
+            node.__amiyaFrame = 0;
           }
         } else {
           applyOffset(node, name);
@@ -1581,9 +1605,6 @@
       return;
     }
 
-    // 全シート（idle / walk / die / die_idle）を起動時に通常ロード。
-    // 死亡時にモデルが破棄・再生成されても、sources が揃っているので
-    // injectAll / injectNode が即座に再注入できる。
     var sources = {};
     var failed = [];
     Promise.all(keys.map(function (k) {
@@ -1597,7 +1618,7 @@
         statusEl.textContent = '一部読込失敗: ' + failed.join(' / ');
       } else {
         statusEl.textContent = 'プロファイル「' + (profile.title || '') + '」を適用しました' +
-          (LOW_END_DEVICE ? '（low モード）' : '');
+          (isLowMode() ? '（low モード）' : '');
       }
       window.__amiyaBitmaps = sources;
       if (Object.keys(sources).length > 0) {
@@ -1754,6 +1775,20 @@
   rowProfile.appendChild(profileSelect);
   islandProfile.appendChild(rowProfile);
 
+  // ===== High/Low モード選択（追加） =====
+  var rowMode = makeRow();
+  rowMode.appendChild(makeLabel('画質モード'));
+  var modeSelect = makeSelect();
+  var optAuto = document.createElement('option'); optAuto.value = 'auto'; optAuto.textContent = '自動';
+  var optHigh = document.createElement('option'); optHigh.value = 'high'; optHigh.textContent = 'High';
+  var optLow = document.createElement('option'); optLow.value = 'low'; optLow.textContent = 'Low';
+  modeSelect.appendChild(optAuto);
+  modeSelect.appendChild(optHigh);
+  modeSelect.appendChild(optLow);
+  modeSelect.value = modeOverride || 'auto';
+  rowMode.appendChild(modeSelect);
+  islandProfile.appendChild(rowMode);
+
   var rowPlayer = makeRow();
   rowPlayer.appendChild(makeLabel('対象プレイヤー'));
   var playerNameEl = makeLabel('(WS待機中)');
@@ -1762,9 +1797,26 @@
   islandProfile.appendChild(rowPlayer);
 
   var statusEl = makeStatus();
-  statusEl.textContent = 'プロファイル未読込' + (LOW_END_DEVICE ? '（low モード）' : '');
+  statusEl.textContent = 'プロファイル未読込' + (isLowMode() ? '（low モード）' : '');
   islandProfile.appendChild(statusEl);
   panel.appendChild(islandProfile);
+
+  modeSelect.addEventListener('change', function () {
+    var v = modeSelect.value;
+    modeOverride = (v === 'auto') ? null : v;
+    try {
+      if (modeOverride === null) localStorage.removeItem(MODE_OVERRIDE_KEY);
+      else localStorage.setItem(MODE_OVERRIDE_KEY, modeOverride);
+    } catch (e) {}
+    console.log('[xmiIOL avatar] 画質モード変更: ' + (modeOverride || 'auto') +
+      ' → effective=' + (isLowMode() ? 'low' : 'high'));
+    if (currentAvatar) {
+      applyAvatarProfile(currentAvatar, statusEl);
+    } else {
+      statusEl.textContent = '画質モード: ' + (modeOverride || 'auto') +
+        '（プロファイル未読込）';
+    }
+  });
 
   function updatePlayerNameDisplay() {
     var nm = getMyPlayerName();
@@ -1921,7 +1973,19 @@
     isKtx2Url: isKtx2Url,
     loadKtx2BaseTexture: loadKtx2BaseTexture,
     loadSpriteSource: loadSpriteSource,
-    isLowEndDevice: function () { return LOW_END_DEVICE; },
+    isLowEndDevice: function () { return isLowMode(); },
+    getMode: function () { return modeOverride || 'auto'; },
+    setMode: function (m) {
+      if (m === 'auto' || m === 'high' || m === 'low') {
+        modeOverride = (m === 'auto') ? null : m;
+        modeSelect.value = m;
+        try {
+          if (modeOverride === null) localStorage.removeItem(MODE_OVERRIDE_KEY);
+          else localStorage.setItem(MODE_OVERRIDE_KEY, modeOverride);
+        } catch (e) {}
+        if (currentAvatar) applyAvatarProfile(currentAvatar, statusEl);
+      }
+    },
     panel: panel,
     destroy: destroyAll,
     spec: {
@@ -1929,7 +1993,7 @@
       cols: COLS,
       maxFrames: MAX_FRAMES,
       maxFallbackCandidates: MAX_FALLBACK_CANDIDATES,
-      lowEndDevice: LOW_END_DEVICE
+      get lowEndDevice() { return isLowMode(); }
     }
   };
 })();

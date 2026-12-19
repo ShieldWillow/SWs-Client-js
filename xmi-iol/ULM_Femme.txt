@@ -37,10 +37,18 @@
     listeners: [],
     resizeListener: null,
 
+    barMutationObserver: null,
+    documentObserver: null,
+    barResizeObserver: null,
+    observedBar: null,
+
     destroyed: false,
 
     videoUrl: 'https://www.dropbox.com/scl/fi/f4j2wqocsm5iwsmrzzcfi/femme_60fps_transparent_v2.webm?rlkey=dlrc7wdzzi3z76lnyio6gg2lm&st=t5beieen&raw=1'
   };
+
+  var BAR_SELECTOR =
+    '[data-functional-selector="controller-bottom-bar"]';
 
   /* ---------- フォント ---------- */
 
@@ -74,7 +82,8 @@
         bottom: 60px;
         overflow: hidden;
         pointer-events: none;
-        z-index: 100;
+        z-index: 99;
+        display: none;
       }
 
       #FemmeOverviewCanvas {
@@ -243,9 +252,10 @@
       video.loop = true;
       video.playsInline = true;
       video.preload = 'auto';
-      video.crossOrigin = 'anonymous';
 
       try {
+        /* Fetchは1回だけ */
+
         var response = await fetch(S.videoUrl);
 
         if (!response.ok) {
@@ -260,36 +270,35 @@
         video.src = S.objectUrl;
 
       } catch (e) {
-        console.warn('[xmiIOL femme] Fetch failed:', e);
-
-        if (S.destroyed) return null;
-
-        video.removeAttribute('crossorigin');
-        video.src = S.videoUrl;
+        console.error('[xmiIOL femme] Video fetch failed:', e);
+        throw e;
       }
 
       video.load();
 
-      await new Promise(function (resolve) {
+      await new Promise(function (resolve, reject) {
         if (video.readyState >= 2) {
           resolve();
           return;
         }
 
-        var done = false;
+        function cleanup() {
+          video.removeEventListener('loadeddata', onLoaded);
+          video.removeEventListener('error', onError);
+        }
 
-        function finish() {
-          if (done) return;
-          done = true;
-
-          video.removeEventListener('loadeddata', finish);
-          video.removeEventListener('error', finish);
-
+        function onLoaded() {
+          cleanup();
           resolve();
         }
 
-        video.addEventListener('loadeddata', finish);
-        video.addEventListener('error', finish);
+        function onError() {
+          cleanup();
+          reject(new Error('Video decoding failed'));
+        }
+
+        video.addEventListener('loadeddata', onLoaded);
+        video.addEventListener('error', onError);
       });
 
       if (S.destroyed) {
@@ -355,6 +364,187 @@
     S.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
+  /* ---------- 下部バー検出 ---------- */
+
+  function getVisibleBar() {
+    var bar = document.querySelector(BAR_SELECTOR);
+
+    if (!bar || !bar.isConnected) {
+      return null;
+    }
+
+    var style = window.getComputedStyle(bar);
+    var rect = bar.getBoundingClientRect();
+
+    var visible =
+      style.display !== 'none' &&
+      style.visibility !== 'hidden' &&
+      style.visibility !== 'collapse' &&
+      Number(style.opacity) > 0 &&
+      !bar.hidden &&
+      rect.width > 0 &&
+      rect.height > 0;
+
+    if (!visible) {
+      return null;
+    }
+
+    return {
+      element: bar,
+      rect: rect,
+      style: style
+    };
+  }
+
+  function adjustPosition() {
+    if (S.destroyed) return;
+
+    var layer = ensureLayer();
+    var info = getVisibleBar();
+
+    /* バーが存在しない・非表示ならオーバーレイも非表示 */
+
+    if (!info) {
+      layer.style.display = 'none';
+      return;
+    }
+
+    var bar = info.element;
+    var rect = info.rect;
+    var style = info.style;
+
+    /*
+      バーの高さを基準に位置調整。
+      元の設定より20px下方向へ移動。
+    */
+
+    var originalBottom = rect.height + 2;
+    var newBottom = originalBottom - 20;
+
+    layer.style.bottom = newBottom + 'px';
+
+    /*
+      下部バーより低いz-index。
+      バーのz-indexが数値で取得できない場合は99。
+    */
+
+    var barZ = parseInt(style.zIndex, 10);
+
+    if (Number.isNaN(barZ)) {
+      layer.style.zIndex = '99';
+    } else {
+      layer.style.zIndex = String(Math.max(0, barZ - 1));
+    }
+
+    /*
+      バーより前面に出ないようにする。
+      バーの下端より上にレイヤーを配置する。
+    */
+
+    layer.style.display = 'block';
+
+    resizeCanvas();
+
+    var layerRect = layer.getBoundingClientRect();
+
+    S.items.forEach(function (item) {
+      item.y = Math.max(0, layerRect.height - item.height);
+    });
+  }
+
+  /* ---------- バー監視 ---------- */
+
+  function observeBar(bar) {
+    if (S.observedBar === bar) return;
+
+    if (S.barResizeObserver) {
+      S.barResizeObserver.disconnect();
+    }
+
+    if (S.barMutationObserver) {
+      S.barMutationObserver.disconnect();
+    }
+
+    S.observedBar = bar;
+
+    if (!bar) return;
+
+    /* サイズ変更監視 */
+
+    if (typeof ResizeObserver !== 'undefined') {
+      S.barResizeObserver = new ResizeObserver(function () {
+        adjustPosition();
+      });
+
+      S.barResizeObserver.observe(bar);
+    }
+
+    /* 表示状態・クラス変更監視 */
+
+    if (typeof MutationObserver !== 'undefined') {
+      S.barMutationObserver = new MutationObserver(function () {
+        adjustPosition();
+      });
+
+      S.barMutationObserver.observe(bar, {
+        attributes: true,
+        attributeFilter: [
+          'style',
+          'class',
+          'hidden'
+        ]
+      });
+    }
+  }
+
+  function startBarObserver() {
+    stopBarObserver();
+
+    /* DOMへの追加・削除を監視 */
+
+    if (typeof MutationObserver !== 'undefined') {
+      S.documentObserver = new MutationObserver(function () {
+        if (S.destroyed) return;
+
+        var info = getVisibleBar();
+        var bar = info ? info.element : null;
+
+        observeBar(bar);
+        adjustPosition();
+      });
+
+      S.documentObserver.observe(document.documentElement, {
+        childList: true,
+        subtree: true
+      });
+    }
+
+    var info = getVisibleBar();
+
+    observeBar(info ? info.element : null);
+
+    adjustPosition();
+  }
+
+  function stopBarObserver() {
+    if (S.documentObserver) {
+      S.documentObserver.disconnect();
+      S.documentObserver = null;
+    }
+
+    if (S.barMutationObserver) {
+      S.barMutationObserver.disconnect();
+      S.barMutationObserver = null;
+    }
+
+    if (S.barResizeObserver) {
+      S.barResizeObserver.disconnect();
+      S.barResizeObserver = null;
+    }
+
+    S.observedBar = null;
+  }
+
   /* ---------- 個体生成 ---------- */
 
   function spawnItem() {
@@ -372,7 +562,7 @@
 
     var now = performance.now();
 
-    /* 上限に達した場合は最古の個体を削除 */
+    /* 上限到達時は最古の個体を削除 */
 
     if (S.items.length >= S.count) {
       S.items.sort(function (a, b) {
@@ -384,31 +574,28 @@
 
     var item = {
       id: S.nextId++,
-
       x: rect.width + 8,
-
       y: Math.max(0, rect.height - height),
-
       width: width,
       height: height,
-
       created: now,
       expires: now + S.duration * 1000
     };
 
     S.items.push(item);
 
-    /* 描画を開始 */
-
     ensureRender();
+    updateStatus();
 
     return item;
   }
 
-  /* ---------- 描画処理 ---------- */
+  /* ---------- 描画 ---------- */
 
   function ensureRender() {
     if (S.rafId !== null || S.destroyed) return;
+
+    if (!S.canvas || !S.ctx) return;
 
     S.lastTime = performance.now();
 
@@ -418,12 +605,9 @@
   function render(now) {
     S.rafId = null;
 
-    if (S.destroyed) return;
+    if (S.destroyed || !S.ctx) return;
 
     var ctx = S.ctx;
-
-    if (!ctx) return;
-
     var rect = S.layer.getBoundingClientRect();
 
     var elapsed = Math.min(
@@ -436,13 +620,12 @@
     ctx.clearRect(0, 0, rect.width, rect.height);
 
     var video = S.video;
-
     var canDraw = video && video.readyState >= 2;
 
     for (var i = S.items.length - 1; i >= 0; i--) {
       var item = S.items[i];
 
-      /* 個体ごとの時間制限 */
+      /* 個体ごとの表示時間 */
 
       if (now >= item.expires) {
         S.items.splice(i, 1);
@@ -472,12 +655,14 @@
             item.height
           );
         } catch (e) {
-          // 一時的なデコードエラーは次フレームで再試行
+          // 一時的な描画エラーは次フレームで再試行
         }
       }
     }
 
-    /* 個体が残っている場合だけ描画を継続 */
+    updateStatus();
+
+    /* 個体が残っている間だけ描画を継続 */
 
     if (S.items.length > 0) {
       S.rafId = requestAnimationFrame(render);
@@ -495,23 +680,29 @@
   async function summon() {
     if (S.destroyed) return;
 
-    var video = await loadVideo();
+    try {
+      var video = await loadVideo();
 
-    if (!video || S.destroyed) return;
+      if (!video || S.destroyed) return;
 
-    createCanvas();
+      createCanvas();
 
-    if (video.paused) {
-      try {
-        await video.play();
-      } catch (e) {
-        console.warn('[xmiIOL femme] Playback failed:', e);
+      if (video.paused) {
+        try {
+          await video.play();
+        } catch (e) {
+          console.warn('[xmiIOL femme] Playback failed:', e);
+        }
       }
+
+      if (S.destroyed) return;
+
+      spawnItem();
+
+    } catch (e) {
+      console.error('[xmiIOL femme] Summon failed:', e);
+      updateStatus('動画読み込みエラー');
     }
-
-    if (S.destroyed) return;
-
-    spawnItem();
   }
 
   /* ---------- ランダム召喚 ---------- */
@@ -523,7 +714,8 @@
       clearTimeout(S.randomTimer);
     }
 
-    var delay = S.randomMin +
+    var delay =
+      S.randomMin +
       Math.random() * (S.randomMax - S.randomMin);
 
     S.randomTimer = setTimeout(async function () {
@@ -572,18 +764,6 @@
 
   /* ---------- UI同期 ---------- */
 
-  function syncUI() {
-    var count = document.getElementById('FemmeOverviewCount');
-    var duration = document.getElementById('FemmeOverviewDuration');
-    var speed = document.getElementById('FemmeOverviewSpeed');
-
-    if (count) count.value = S.count;
-    if (duration) duration.value = S.duration;
-    if (speed) speed.value = S.speed;
-
-    updateValues();
-  }
-
   function updateValues() {
     var countVal = document.getElementById('FemmeOverviewCountVal');
     var durationVal = document.getElementById('FemmeOverviewDurationVal');
@@ -599,8 +779,20 @@
 
     if (!el) return;
 
-    el.textContent =
-      S.items.length + ' / ' + S.count + ' 体';
+    el.textContent = S.items.length + ' / ' + S.count + ' 体';
+  }
+
+  function syncUI() {
+    var count = document.getElementById('FemmeOverviewCount');
+    var duration = document.getElementById('FemmeOverviewDuration');
+    var speed = document.getElementById('FemmeOverviewSpeed');
+
+    if (count) count.value = S.count;
+    if (duration) duration.value = S.duration;
+    if (speed) speed.value = S.speed;
+
+    updateValues();
+    updateStatus();
   }
 
   /* ---------- UI生成 ---------- */
@@ -611,20 +803,16 @@
     'display:flex;flex-direction:column;gap:8px;';
 
   var root = document.createElement('div');
-
   root.id = 'FemmeOverviewRoot';
 
   var island = document.createElement('div');
-
   island.className = 'island';
 
   function createRow(label, element) {
     var row = document.createElement('div');
-
     row.className = 'row';
 
     var span = document.createElement('span');
-
     span.className = 'label';
     span.textContent = label;
 
@@ -682,7 +870,7 @@
   );
 
   createRow(
-    '表示数',
+    '表示数設定',
     createInput('FemmeOverviewCount', 'range', 1, 1, 50, 1)
   );
 
@@ -728,12 +916,11 @@
   );
 
   root.appendChild(island);
-
   panel.appendChild(root);
 
   /* ---------- イベント ---------- */
 
-  /* クリックごとに1体召喚 */
+  /* 召喚ボタンは毎回1体召喚 */
 
   addListener(summonBtn, 'click', function () {
     summon();
@@ -757,10 +944,7 @@
 
       S.count = Math.max(1, Math.min(50, v));
 
-      updateValues();
-      updateStatus();
-
-      /* 上限を下げた場合も最古から整理 */
+      /* 上限を下げた場合は最古から削除 */
 
       while (S.items.length > S.count) {
         S.items.sort(function (a, b) {
@@ -769,6 +953,9 @@
 
         S.items.shift();
       }
+
+      updateValues();
+      updateStatus();
     }
   );
 
@@ -806,50 +993,17 @@
     }
   );
 
-  /* ---------- オーバーレイ位置 ---------- */
+  /* ---------- 初期化 ---------- */
 
-  function adjustPosition() {
-    var layer = ensureLayer();
-
-    var bar = document.querySelector(
-      '[data-functional-selector="controller-bottom-bar"]'
-    );
-
-    var h = bar
-      ? (bar.getBoundingClientRect().height || 60)
-      : 60;
-
-    /*
-      元の位置：h + 2
-      修正位置：h - 18
-      つまり元より20px下方向
-    */
-
-    layer.style.bottom = (h - 18) + 'px';
-
-    resizeCanvas();
-
-    /* 位置変更後に個体のY座標を再調整 */
-
-    if (S.items.length > 0) {
-      var rect = layer.getBoundingClientRect();
-
-      S.items.forEach(function (item) {
-        item.y = Math.max(0, rect.height - item.height);
-      });
-    }
-  }
-
-  S.resizeListener = adjustPosition;
+  S.resizeListener = function () {
+    adjustPosition();
+  };
 
   window.addEventListener('resize', S.resizeListener);
 
-  adjustPosition();
-
-  /* ---------- 初期化 ---------- */
+  startBarObserver();
 
   syncUI();
-  updateStatus();
 
   /* ---------- クリーンアップ ---------- */
 
@@ -867,6 +1021,8 @@
       clearTimeout(S.randomTimer);
       S.randomTimer = null;
     }
+
+    stopBarObserver();
 
     S.listeners.forEach(function (l) {
       try {
@@ -926,7 +1082,6 @@
 
   window.__xmiIOLFemme = {
     summon: summon,
-
     setRandom: setRandom,
 
     getState: function () {
@@ -934,7 +1089,6 @@
     },
 
     destroy: onCleanup,
-
     panel: panel
   };
 

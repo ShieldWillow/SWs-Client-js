@@ -2,486 +2,940 @@
   'use strict';
 
   if (window.__xmiIOLFemme) return;
+
   if (!window.xmiIOL || typeof window.xmiIOL.addTab !== 'function') {
-    console.warn('[xmiIOL femme] main GUI (window.xmiIOL) not found');
+    console.warn('[xmiIOL femme] main GUI not found');
     return;
   }
 
+  /* ---------- 設定 ---------- */
+
   var S = {
-    running: false,
     count: 1,
     duration: 10,
-    speed: 20,
+    speed: 50,
+    random: false,
+
     items: [],
+    nextId: 1,
+
+    video: null,
+    videoPromise: null,
+    objectUrl: null,
+
+    canvas: null,
+    ctx: null,
+    layer: null,
+
     rafId: null,
-    loopTimers: new Set(),
+    lastTime: 0,
+
+    randomTimer: null,
+    randomMin: 1000,
+    randomMax: 4000,
+
     listeners: [],
     resizeListener: null,
-    initTimers: new Set(),
-    layer: null,
+
+    destroyed: false,
+
     videoUrl: 'https://www.dropbox.com/scl/fi/f4j2wqocsm5iwsmrzzcfi/femme_60fps_transparent_v2.webm?rlkey=dlrc7wdzzi3z76lnyio6gg2lm&st=t5beieen&raw=1'
   };
 
-  /* ---------- フォント（1回のみ） ---------- */
+  /* ---------- フォント ---------- */
+
   function ensureFont() {
     if (document.getElementById('xmiIOLFont')) return;
+
     var link = document.createElement('link');
     link.id = 'xmiIOLFont';
     link.rel = 'stylesheet';
     link.href = 'https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap';
+
     document.head.appendChild(link);
   }
+
   ensureFont();
 
   /* ---------- スタイル ---------- */
+
   function ensureStyle() {
     if (document.getElementById('FemmeOverviewStyle')) return;
+
     var st = document.createElement('style');
     st.id = 'FemmeOverviewStyle';
-    st.textContent = [
-      '#FemmeOverviewLayer{position:fixed;left:0;right:0;bottom:60px;top:0;overflow:hidden;pointer-events:none;z-index:100;}',
-      '#FemmeOverviewLayer .FemmeOverviewItem{position:absolute;bottom:0;height:auto;max-height:100%;pointer-events:none;will-change:transform;transition:none;}',
 
-      /* パネル内ルート */
-      '#FemmeOverviewRoot{width:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:8px;padding:8px;font-size:12px;color:#1e293b;font-family:"Zen Kurenaido",system-ui,sans-serif;}',
-      '#FemmeOverviewRoot .island{border-radius:4px;background:rgba(255,255,255,0.38);border:1px solid rgba(30,41,59,0.14);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);padding:8px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;}',
-      '#FemmeOverviewRoot .row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;}',
-      '#FemmeOverviewRoot .row-label{font-size:12px;color:#475569;letter-spacing:0.02em;}',
+    st.textContent = `
+      #FemmeOverviewLayer {
+        position: fixed;
+        left: 0;
+        right: 0;
+        top: 0;
+        bottom: 60px;
+        overflow: hidden;
+        pointer-events: none;
+        z-index: 100;
+      }
 
-      /* 数値入力 */
-      '#FemmeOverviewRoot .glass-num{width:72px;box-sizing:border-box;padding:4px 6px;border-radius:4px;border:1px solid rgba(30,41,59,0.16);background:rgba(255,255,255,0.55);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:#1e293b;font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif;text-align:right;}',
+      #FemmeOverviewCanvas {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
 
-      /* スライダー */
-      '#FemmeOverviewRoot .slider-wrap{position:relative;flex:1;height:28px;display:flex;align-items:center;}',
-      '#FemmeOverviewRoot .slider-track{position:absolute;left:0;right:0;height:4px;border-radius:2px;background:rgba(30,41,59,0.12);}',
-      '#FemmeOverviewRoot .slider-fill{position:absolute;left:0;height:4px;border-radius:2px;background:#0369a1;}',
-      '#FemmeOverviewRoot .slider-input{position:relative;width:100%;margin:0;background:transparent;appearance:none;-webkit-appearance:none;outline:none;cursor:pointer;z-index:2;}',
+      #FemmeOverviewRoot {
+        width: 100%;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        padding: 8px;
+        font-size: 12px;
+        color: #1e293b;
+        font-family: "Zen Kurenaido", system-ui, sans-serif;
+      }
 
-      /* ボタン */
-      '#FemmeOverviewRoot .glass-btn{flex:0 0 auto;min-height:28px;padding:5px 12px;border:1px solid rgba(30,41,59,0.16);border-radius:4px;background:rgba(255,255,255,0.55);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:#1e293b;font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,transform .1s;outline:none;}',
-      '#FemmeOverviewRoot .glass-btn:hover{background:rgba(255,255,255,0.75);}',
-      '#FemmeOverviewRoot .glass-btn:active{transform:scale(0.97);}',
+      #FemmeOverviewRoot .island {
+        border-radius: 4px;
+        background: rgba(255,255,255,0.38);
+        border: 1px solid rgba(30,41,59,0.14);
+        backdrop-filter: blur(2px);
+        -webkit-backdrop-filter: blur(2px);
+        padding: 10px;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
 
-      /* 主要ボタン */
-      '#FemmeOverviewRoot .glass-btn-primary{width:100%;min-height:32px;padding:8px 14px;border:1px solid rgba(30,41,59,0.16);border-radius:4px;background:rgba(255,255,255,0.55);backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:#0369a1;font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:13px;cursor:pointer;transition:background .2s,transform .1s;outline:none;}',
-      '#FemmeOverviewRoot .glass-btn-primary:hover{background:rgba(255,255,255,0.75);}',
-      '#FemmeOverviewRoot .glass-btn-primary:active{transform:scale(0.98);}',
+      #FemmeOverviewRoot .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: 25px;
+      }
 
-      /* ステータス */
-      '#FemmeOverviewRoot .status{font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;}'
-    ].join('');
+      #FemmeOverviewRoot .label {
+        font-size: 12px;
+        color: #475569;
+        white-space: nowrap;
+      }
+
+      #FemmeOverviewRoot .value {
+        font-size: 12px;
+        color: #0369a1;
+        font-weight: bold;
+      }
+
+      #FemmeOverviewRoot input[type=number] {
+        width: 75px;
+        box-sizing: border-box;
+        padding: 4px 6px;
+        border-radius: 4px;
+        border: 1px solid rgba(30,41,59,0.16);
+        background: rgba(255,255,255,0.55);
+        color: #1e293b;
+        font-size: 12px;
+        text-align: right;
+        outline: none;
+        font-family: inherit;
+      }
+
+      #FemmeOverviewRoot input[type=range] {
+        flex: 1;
+        min-width: 0;
+        accent-color: #0369a1;
+        cursor: pointer;
+      }
+
+      #FemmeOverviewRoot button {
+        min-height: 28px;
+        padding: 5px 12px;
+        border: 1px solid rgba(30,41,59,0.16);
+        border-radius: 4px;
+        background: rgba(255,255,255,0.55);
+        color: #1e293b;
+        font-family: inherit;
+        font-weight: bold;
+        font-size: 12px;
+        cursor: pointer;
+        transition: background .2s, transform .1s;
+      }
+
+      #FemmeOverviewRoot button:hover {
+        background: rgba(255,255,255,0.8);
+      }
+
+      #FemmeOverviewRoot button:active {
+        transform: scale(.97);
+      }
+
+      #FemmeOverviewRoot .primary {
+        width: 100%;
+        min-height: 34px;
+        color: #0369a1;
+        font-size: 13px;
+      }
+
+      #FemmeOverviewRoot .random-active {
+        color: #0369a1;
+        border-color: rgba(3,105,161,.4);
+        background: rgba(224,242,254,.65);
+      }
+
+      #FemmeOverviewRoot .status {
+        color: #0369a1;
+        font-weight: bold;
+      }
+    `;
+
     document.head.appendChild(st);
   }
+
   ensureStyle();
 
+  /* ---------- レイヤー ---------- */
+
   function ensureLayer() {
-    if (S.layer && document.body.contains(S.layer)) return S.layer;
-    var el = document.getElementById('FemmeOverviewLayer');
-    if (!el) {
-      el = document.createElement('div');
-      el.id = 'FemmeOverviewLayer';
-      document.body.appendChild(el);
+    if (S.layer && document.body.contains(S.layer)) {
+      return S.layer;
     }
-    S.layer = el;
-    return el;
+
+    var layer = document.getElementById('FemmeOverviewLayer');
+
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.id = 'FemmeOverviewLayer';
+      document.body.appendChild(layer);
+    }
+
+    S.layer = layer;
+
+    return layer;
   }
 
-  function addListener(target, type, fn, opts) {
-    target.addEventListener(type, fn, opts);
-    S.listeners.push({ target: target, type: type, fn: fn, opts: opts });
+  /* ---------- イベント管理 ---------- */
+
+  function addListener(target, type, fn) {
+    target.addEventListener(type, fn);
+
+    S.listeners.push({
+      target: target,
+      type: type,
+      fn: fn
+    });
   }
 
-  /* ---------- 動画アイテム ---------- */
-  function createVideoItem() {
+  /* ---------- 動画取得 ---------- */
+
+  function loadVideo() {
+    if (S.videoPromise) {
+      return S.videoPromise;
+    }
+
+    S.videoPromise = (async function () {
+      var video = document.createElement('video');
+
+      video.muted = true;
+      video.loop = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.crossOrigin = 'anonymous';
+
+      try {
+        var response = await fetch(S.videoUrl);
+
+        if (!response.ok) {
+          throw new Error('HTTP ' + response.status);
+        }
+
+        var blob = await response.blob();
+
+        if (S.destroyed) return null;
+
+        S.objectUrl = URL.createObjectURL(blob);
+        video.src = S.objectUrl;
+
+      } catch (e) {
+        console.warn('[xmiIOL femme] Fetch failed:', e);
+
+        if (S.destroyed) return null;
+
+        video.removeAttribute('crossorigin');
+        video.src = S.videoUrl;
+      }
+
+      video.load();
+
+      await new Promise(function (resolve) {
+        if (video.readyState >= 2) {
+          resolve();
+          return;
+        }
+
+        var done = false;
+
+        function finish() {
+          if (done) return;
+          done = true;
+
+          video.removeEventListener('loadeddata', finish);
+          video.removeEventListener('error', finish);
+
+          resolve();
+        }
+
+        video.addEventListener('loadeddata', finish);
+        video.addEventListener('error', finish);
+      });
+
+      if (S.destroyed) {
+        video.removeAttribute('src');
+        video.load();
+        return null;
+      }
+
+      S.video = video;
+
+      return video;
+    })();
+
+    return S.videoPromise;
+  }
+
+  /* ---------- Canvas ---------- */
+
+  function createCanvas() {
     var layer = ensureLayer();
-    var v = document.createElement('video');
-    v.className = 'FemmeOverviewItem';
-    v.src = S.videoUrl;
-    v.muted = true;
-    v.loop = true;
-    v.playsInline = true;
-    v.autoplay = true;
-    v.preload = 'auto';
-    v.style.background = 'transparent';
-    v.style.height = '120px';
-    layer.appendChild(v);
-    try { v.play().catch(function () {}); } catch (e) {}
-    return v;
+
+    if (S.canvas) return;
+
+    var canvas = document.createElement('canvas');
+
+    canvas.id = 'FemmeOverviewCanvas';
+
+    layer.appendChild(canvas);
+
+    S.canvas = canvas;
+
+    S.ctx = canvas.getContext('2d', {
+      alpha: true,
+      desynchronized: true
+    });
+
+    resizeCanvas();
   }
 
-  function spawnItem(startX) {
+  function resizeCanvas() {
+    if (!S.canvas || !S.layer) return;
+
+    var rect = S.layer.getBoundingClientRect();
+
+    var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+
+    var width = Math.round(rect.width * dpr);
+    var height = Math.round(rect.height * dpr);
+
+    if (
+      S.canvas.width === width &&
+      S.canvas.height === height
+    ) {
+      return;
+    }
+
+    S.canvas.width = width;
+    S.canvas.height = height;
+
+    S.canvas.style.width = rect.width + 'px';
+    S.canvas.style.height = rect.height + 'px';
+
+    S.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  /* ---------- 個体生成 ---------- */
+
+  function spawnItem() {
+    if (S.destroyed) return;
+
     var layer = ensureLayer();
-    var v = createVideoItem();
     var rect = layer.getBoundingClientRect();
-    var width = v.getBoundingClientRect().width || 200;
-    var x = (typeof startX === 'number') ? startX : rect.width + 8;
-    v.style.transform = 'translateX(' + x + 'px)';
-    var item = { el: v, x: x, width: width, alive: true };
+
+    var height = 120;
+    var width = 200;
+
+    if (S.video && S.video.videoWidth && S.video.videoHeight) {
+      width = height * S.video.videoWidth / S.video.videoHeight;
+    }
+
+    var now = performance.now();
+
+    /* 上限に達した場合は最古の個体を削除 */
+
+    if (S.items.length >= S.count) {
+      S.items.sort(function (a, b) {
+        return a.created - b.created;
+      });
+
+      S.items.shift();
+    }
+
+    var item = {
+      id: S.nextId++,
+
+      x: rect.width + 8,
+
+      y: Math.max(0, rect.height - height),
+
+      width: width,
+      height: height,
+
+      created: now,
+      expires: now + S.duration * 1000
+    };
+
     S.items.push(item);
+
+    /* 描画を開始 */
+
+    ensureRender();
+
     return item;
   }
 
-  function tick(now) {
-    if (!S.running) return;
-    var speed = S.speed;
-    var lastTs = S._lastTs || now;
-    var elapsed = (now - lastTs) / 1000;
-    S._lastTs = now;
-    var leftBound = -400;
+  /* ---------- 描画処理 ---------- */
+
+  function ensureRender() {
+    if (S.rafId !== null || S.destroyed) return;
+
+    S.lastTime = performance.now();
+
+    S.rafId = requestAnimationFrame(render);
+  }
+
+  function render(now) {
+    S.rafId = null;
+
+    if (S.destroyed) return;
+
+    var ctx = S.ctx;
+
+    if (!ctx) return;
+
+    var rect = S.layer.getBoundingClientRect();
+
+    var elapsed = Math.min(
+      (now - (S.lastTime || now)) / 1000,
+      0.05
+    );
+
+    S.lastTime = now;
+
+    ctx.clearRect(0, 0, rect.width, rect.height);
+
+    var video = S.video;
+
+    var canDraw = video && video.readyState >= 2;
 
     for (var i = S.items.length - 1; i >= 0; i--) {
-      var it = S.items[i];
-      if (!it.alive) continue;
-      it.x -= speed * elapsed;
-      it.el.style.transform = 'translateX(' + it.x + 'px)';
+      var item = S.items[i];
 
-      if (it.x + it.width < leftBound) {
-        it.alive = false;
-        if (it.el.parentNode) it.el.parentNode.removeChild(it.el);
+      /* 個体ごとの時間制限 */
+
+      if (now >= item.expires) {
         S.items.splice(i, 1);
+        continue;
+      }
 
-        if (S.running) {
-          var timer = setTimeout(function () {
-            S.loopTimers.delete(timer);
-            if (!S.running) return;
-            if (S.items.length < S.count) {
-              var layer = ensureLayer();
-              var rect = layer.getBoundingClientRect();
-              spawnItem(rect.width + 8);
-            }
-          }, 1000);
-          S.loopTimers.add(timer);
+      /* 移動 */
+
+      item.x -= S.speed * elapsed;
+
+      /* 画面外に出た個体を削除 */
+
+      if (item.x + item.width < -50) {
+        S.items.splice(i, 1);
+        continue;
+      }
+
+      /* 描画 */
+
+      if (canDraw) {
+        try {
+          ctx.drawImage(
+            video,
+            item.x,
+            item.y,
+            item.width,
+            item.height
+          );
+        } catch (e) {
+          // 一時的なデコードエラーは次フレームで再試行
         }
       }
     }
 
-    S.rafId = requestAnimationFrame(tick);
-  }
+    /* 個体が残っている場合だけ描画を継続 */
 
-  /* ---------- 開始・停止 ---------- */
-  function setSummonLabel() {
-    var btn = document.getElementById('FemmeOverviewSummon');
-    if (!btn) return;
-    btn.textContent = S.running ? '停止' : '召喚';
-  }
+    if (S.items.length > 0) {
+      S.rafId = requestAnimationFrame(render);
+    } else {
+      S.lastTime = 0;
 
-  function start() {
-    if (S.running) return;
-    S.running = true;
-    S._lastTs = performance.now();
-    var layer = ensureLayer();
-    var rect = layer.getBoundingClientRect();
-    var count = Math.max(1, Math.min(50, S.count));
-    for (var i = 0; i < count; i++) {
-      spawnItem(rect.width + 8 + i * 140);
+      if (S.video && !S.random) {
+        S.video.pause();
+      }
     }
-    S.rafId = requestAnimationFrame(tick);
-    updateStatus('実行中');
-    setSummonLabel();
   }
 
-  function stop() {
-    S.running = false;
-    if (S.rafId) { cancelAnimationFrame(S.rafId); S.rafId = null; }
-    S.loopTimers.forEach(function (t) { clearTimeout(t); });
-    S.loopTimers.clear();
-    S.items.forEach(function (it) {
-      if (it.el && it.el.parentNode) it.el.parentNode.removeChild(it.el);
-    });
-    S.items = [];
-    updateStatus('停止中');
-    setSummonLabel();
+  /* ---------- 召喚 ---------- */
+
+  async function summon() {
+    if (S.destroyed) return;
+
+    var video = await loadVideo();
+
+    if (!video || S.destroyed) return;
+
+    createCanvas();
+
+    if (video.paused) {
+      try {
+        await video.play();
+      } catch (e) {
+        console.warn('[xmiIOL femme] Playback failed:', e);
+      }
+    }
+
+    if (S.destroyed) return;
+
+    spawnItem();
   }
 
-  function updateStatus(text) {
-    var el = document.getElementById('FemmeOverviewStatus');
-    if (el) el.textContent = text;
+  /* ---------- ランダム召喚 ---------- */
+
+  function scheduleRandom() {
+    if (!S.random || S.destroyed) return;
+
+    if (S.randomTimer !== null) {
+      clearTimeout(S.randomTimer);
+    }
+
+    var delay = S.randomMin +
+      Math.random() * (S.randomMax - S.randomMin);
+
+    S.randomTimer = setTimeout(async function () {
+      S.randomTimer = null;
+
+      if (!S.random || S.destroyed) return;
+
+      await summon();
+
+      if (S.random && !S.destroyed) {
+        scheduleRandom();
+      }
+
+    }, delay);
   }
 
-  /* ---------- UI 同期 ---------- */
+  function setRandom(enabled) {
+    S.random = enabled;
+
+    var btn = document.getElementById('FemmeOverviewRandom');
+
+    if (S.randomTimer !== null) {
+      clearTimeout(S.randomTimer);
+      S.randomTimer = null;
+    }
+
+    if (enabled) {
+      if (btn) {
+        btn.textContent = 'ランダム召喚：ON';
+        btn.classList.add('random-active');
+      }
+
+      scheduleRandom();
+
+    } else {
+      if (btn) {
+        btn.textContent = 'ランダム召喚：OFF';
+        btn.classList.remove('random-active');
+      }
+
+      if (S.items.length === 0 && S.video) {
+        S.video.pause();
+      }
+    }
+  }
+
+  /* ---------- UI同期 ---------- */
+
   function syncUI() {
+    var count = document.getElementById('FemmeOverviewCount');
+    var duration = document.getElementById('FemmeOverviewDuration');
+    var speed = document.getElementById('FemmeOverviewSpeed');
+
+    if (count) count.value = S.count;
+    if (duration) duration.value = S.duration;
+    if (speed) speed.value = S.speed;
+
+    updateValues();
+  }
+
+  function updateValues() {
     var countVal = document.getElementById('FemmeOverviewCountVal');
-    var countFill = document.getElementById('FemmeOverviewCountFill');
-    var countInput = document.getElementById('FemmeOverviewCount');
-    if (countInput) countInput.value = S.count;
-    if (countVal) countVal.textContent = String(S.count);
-    if (countFill) {
-      var pct = ((S.count - 1) / (50 - 1)) * 100;
-      countFill.style.width = Math.max(2, pct) + '%';
-    }
+    var durationVal = document.getElementById('FemmeOverviewDurationVal');
     var speedVal = document.getElementById('FemmeOverviewSpeedVal');
-    var speedFill = document.getElementById('FemmeOverviewSpeedFill');
-    var speedInput = document.getElementById('FemmeOverviewSpeed');
-    if (speedInput) speedInput.value = S.speed;
-    if (speedVal) speedVal.textContent = String(S.speed);
-    if (speedFill) {
-      var pct2 = ((S.speed - 1) / (100 - 1)) * 100;
-      speedFill.style.width = Math.max(2, pct2) + '%';
-    }
-    var durInput = document.getElementById('FemmeOverviewDuration');
-    if (durInput) durInput.value = S.duration;
-    setSummonLabel();
+
+    if (countVal) countVal.textContent = S.count;
+    if (durationVal) durationVal.textContent = S.duration;
+    if (speedVal) speedVal.textContent = S.speed;
   }
 
-  /* ---------- イベント ---------- */
-  function bindUI() {
-    var btn = document.getElementById('FemmeOverviewSummon');
-    if (btn) {
-      addListener(btn, 'click', function () {
-        if (S.running) stop(); else start();
-      });
-    }
+  function updateStatus() {
+    var el = document.getElementById('FemmeOverviewStatus');
 
-    var countInput = document.getElementById('FemmeOverviewCount');
-    if (countInput) {
-      addListener(countInput, 'input', function () {
-        var v = parseInt(countInput.value, 10);
-        if (isNaN(v)) v = 1;
-        v = Math.max(1, Math.min(50, v));
-        S.count = v;
-        var countVal = document.getElementById('FemmeOverviewCountVal');
-        var countFill = document.getElementById('FemmeOverviewCountFill');
-        if (countVal) countVal.textContent = String(v);
-        if (countFill) {
-          var pct = ((v - 1) / (50 - 1)) * 100;
-          countFill.style.width = Math.max(2, pct) + '%';
-        }
-        if (S.running) {
-          var layer = ensureLayer();
-          var rect = layer.getBoundingClientRect();
-          while (S.items.length < S.count) {
-            spawnItem(rect.width + 8 + S.items.length * 140);
-          }
-        }
-      });
-    }
+    if (!el) return;
 
-    var durInput = document.getElementById('FemmeOverviewDuration');
-    if (durInput) {
-      addListener(durInput, 'change', function () {
-        var v = parseFloat(durInput.value);
-        if (isNaN(v)) v = 10;
-        v = Math.max(0.1, Math.min(600, v));
-        S.duration = v;
-        durInput.value = v;
-      });
-    }
-
-    var speedInput = document.getElementById('FemmeOverviewSpeed');
-    if (speedInput) {
-      addListener(speedInput, 'input', function () {
-        var v = parseInt(speedInput.value, 10);
-        if (isNaN(v)) v = 20;
-        v = Math.max(1, Math.min(100, v));
-        S.speed = v;
-        var speedVal = document.getElementById('FemmeOverviewSpeedVal');
-        var speedFill = document.getElementById('FemmeOverviewSpeedFill');
-        if (speedVal) speedVal.textContent = String(v);
-        if (speedFill) {
-          var pct = ((v - 1) / (100 - 1)) * 100;
-          speedFill.style.width = Math.max(2, pct) + '%';
-        }
-      });
-    }
-
-    var resetBtn = document.getElementById('FemmeOverviewSpeedReset');
-    if (resetBtn) {
-      addListener(resetBtn, 'click', function () {
-        S.speed = 20;
-        syncUI();
-      });
-    }
+    el.textContent =
+      S.items.length + ' / ' + S.count + ' 体';
   }
 
-  function adjustPosition() {
-    var layer = ensureLayer();
-    var bar = document.querySelector('[data-functional-selector="controller-bottom-bar"]');
-    var h = bar ? (bar.getBoundingClientRect().height || 60) : 60;
-    layer.style.bottom = (h + 2) + 'px';
-  }
+  /* ---------- UI生成 ---------- */
 
-  /* ---------- 専用タブを1つだけ生成 ---------- */
   var panel = window.xmiIOL.addTab('femme', 'Femme');
-  panel.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
 
-  function makeIsland() {
-    var d = document.createElement('div');
-    d.style.cssText = [
-      'border-radius:4px', 'background:rgba(255,255,255,0.38)',
-      'border:1px solid rgba(30,41,59,0.14)',
-      'backdrop-filter:blur(2px) saturate(100%)',
-      '-webkit-backdrop-filter:blur(2px) saturate(100%)',
-      'padding:8px 10px', 'box-sizing:border-box', 'display:flex',
-      'flex-direction:column', 'gap:6px'
-    ].join(';');
-    return d;
-  }
-  function makeRow() {
-    var d = document.createElement('div');
-    d.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;';
-    return d;
-  }
-  function makeLabel(text) {
-    var s = document.createElement('span');
-    s.textContent = text;
-    s.style.cssText = 'font-size:12px;color:#475569;letter-spacing:0.02em;';
-    return s;
-  }
-  function makeStatus(text, id) {
-    var s = document.createElement('span');
-    s.textContent = text;
-    if (id) s.id = id;
-    s.style.cssText = 'font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;';
-    return s;
-  }
-  function makeSlider(id, min, max, value) {
-    var wrap = document.createElement('div');
-    wrap.className = 'slider-wrap';
-    var track = document.createElement('div');
-    track.className = 'slider-track';
-    var fill = document.createElement('div');
-    fill.className = 'slider-fill';
-    fill.id = id + 'Fill';
-    var input = document.createElement('input');
-    input.className = 'slider-input';
-    input.id = id;
-    input.type = 'range';
-    input.min = String(min);
-    input.max = String(max);
-    input.step = '1';
-    input.value = String(value);
-    wrap.appendChild(track);
-    wrap.appendChild(fill);
-    wrap.appendChild(input);
-    return wrap;
-  }
+  panel.style.cssText =
+    'display:flex;flex-direction:column;gap:8px;';
 
   var root = document.createElement('div');
+
   root.id = 'FemmeOverviewRoot';
 
-  /* アイランド1：召喚ボタン */
-  var island1 = makeIsland();
+  var island = document.createElement('div');
+
+  island.className = 'island';
+
+  function createRow(label, element) {
+    var row = document.createElement('div');
+
+    row.className = 'row';
+
+    var span = document.createElement('span');
+
+    span.className = 'label';
+    span.textContent = label;
+
+    row.appendChild(span);
+
+    if (element) {
+      row.appendChild(element);
+    }
+
+    island.appendChild(row);
+
+    return row;
+  }
+
+  function createValue(id, initial) {
+    var el = document.createElement('span');
+
+    el.id = id;
+    el.className = 'value';
+    el.textContent = initial;
+
+    return el;
+  }
+
+  function createInput(id, type, initial, min, max, step) {
+    var el = document.createElement('input');
+
+    el.id = id;
+    el.type = type;
+    el.value = initial;
+
+    if (min !== undefined) el.min = min;
+    if (max !== undefined) el.max = max;
+    if (step !== undefined) el.step = step;
+
+    return el;
+  }
+
+  /* 召喚ボタン */
+
   var summonBtn = document.createElement('button');
-  summonBtn.className = 'glass-btn-primary';
+
   summonBtn.id = 'FemmeOverviewSummon';
+  summonBtn.className = 'primary';
   summonBtn.type = 'button';
   summonBtn.textContent = '召喚';
-  island1.appendChild(summonBtn);
-  root.appendChild(island1);
 
-  /* アイランド2：同時表示数 */
-  var island2 = makeIsland();
-  var r2 = makeRow();
-  r2.appendChild(makeLabel('同時表示数'));
-  r2.appendChild(makeStatus('1', 'FemmeOverviewCountVal'));
-  island2.appendChild(r2);
-  var cw = makeRow();
-  cw.appendChild(makeSlider('FemmeOverviewCount', 1, 50, 1));
-  island2.appendChild(cw);
-  root.appendChild(island2);
+  island.appendChild(summonBtn);
 
-  /* アイランド3：表示時間 */
-  var island3 = makeIsland();
-  var r3 = makeRow();
-  r3.appendChild(makeLabel('表示時間（秒）'));
-  island3.appendChild(r3);
-  var dw = makeRow();
-  dw.style.justifyContent = 'flex-start';
-  var dur = document.createElement('input');
-  dur.className = 'glass-num';
-  dur.id = 'FemmeOverviewDuration';
-  dur.type = 'number';
-  dur.value = '10';
-  dur.step = '0.1';
-  dur.min = '0.1';
-  dur.max = '600';
-  dw.appendChild(dur);
-  island3.appendChild(dw);
-  root.appendChild(island3);
+  /* 同時表示数 */
 
-  /* アイランド4：移動速度 */
-  var island4 = makeIsland();
-  var r4 = makeRow();
-  r4.appendChild(makeLabel('移動速度（px/秒）'));
-  r4.appendChild(makeStatus('20', 'FemmeOverviewSpeedVal'));
-  island4.appendChild(r4);
-  var sw2 = makeRow();
-  sw2.appendChild(makeSlider('FemmeOverviewSpeed', 1, 100, 20));
-  var resetBtn = document.createElement('button');
-  resetBtn.className = 'glass-btn';
-  resetBtn.id = 'FemmeOverviewSpeedReset';
-  resetBtn.type = 'button';
-  resetBtn.textContent = 'デフォルト';
-  sw2.appendChild(resetBtn);
-  island4.appendChild(sw2);
-  root.appendChild(island4);
+  createRow(
+    '同時表示数',
+    createValue('FemmeOverviewCountVal', '1')
+  );
 
-  /* アイランド5：状態 */
-  var island5 = makeIsland();
-  var r5 = makeRow();
-  r5.appendChild(makeLabel('状態'));
-  r5.appendChild(makeStatus('停止中', 'FemmeOverviewStatus'));
-  island5.appendChild(r5);
-  root.appendChild(island5);
+  createRow(
+    '表示数',
+    createInput('FemmeOverviewCount', 'range', 1, 1, 50, 1)
+  );
+
+  /* 表示時間 */
+
+  createRow(
+    '表示時間（秒）',
+    createValue('FemmeOverviewDurationVal', '10')
+  );
+
+  createRow(
+    '時間設定',
+    createInput('FemmeOverviewDuration', 'number', 10, 0.1, 600, 0.1)
+  );
+
+  /* 移動速度 */
+
+  createRow(
+    '移動速度（px/秒）',
+    createValue('FemmeOverviewSpeedVal', '50')
+  );
+
+  createRow(
+    '速度設定',
+    createInput('FemmeOverviewSpeed', 'range', 50, 1, 100, 1)
+  );
+
+  /* ランダム召喚 */
+
+  var randomBtn = document.createElement('button');
+
+  randomBtn.id = 'FemmeOverviewRandom';
+  randomBtn.type = 'button';
+  randomBtn.textContent = 'ランダム召喚：OFF';
+
+  island.appendChild(randomBtn);
+
+  /* 状態 */
+
+  createRow(
+    '表示状態',
+    createValue('FemmeOverviewStatus', '0 / 1 体')
+  );
+
+  root.appendChild(island);
 
   panel.appendChild(root);
 
-  /* ---------- 初期化 ---------- */
-  function init() {
-    ensureLayer();
-    bindUI();
-    syncUI();
-    updateStatus('停止中');
-    setSummonLabel();
-    adjustPosition();
-    S.resizeListener = adjustPosition;
-    window.addEventListener('resize', S.resizeListener);
-    var t = setTimeout(function () {
-      S.initTimers.delete(t);
-      adjustPosition();
-    }, 500);
-    S.initTimers.add(t);
+  /* ---------- イベント ---------- */
+
+  /* クリックごとに1体召喚 */
+
+  addListener(summonBtn, 'click', function () {
+    summon();
+  });
+
+  /* ランダム召喚トグル */
+
+  addListener(randomBtn, 'click', function () {
+    setRandom(!S.random);
+  });
+
+  /* 同時表示数 */
+
+  addListener(
+    document.getElementById('FemmeOverviewCount'),
+    'input',
+    function (e) {
+      var v = parseInt(e.target.value, 10);
+
+      if (isNaN(v)) v = 1;
+
+      S.count = Math.max(1, Math.min(50, v));
+
+      updateValues();
+      updateStatus();
+
+      /* 上限を下げた場合も最古から整理 */
+
+      while (S.items.length > S.count) {
+        S.items.sort(function (a, b) {
+          return a.created - b.created;
+        });
+
+        S.items.shift();
+      }
+    }
+  );
+
+  /* 表示時間 */
+
+  addListener(
+    document.getElementById('FemmeOverviewDuration'),
+    'change',
+    function (e) {
+      var v = parseFloat(e.target.value);
+
+      if (isNaN(v)) v = 10;
+
+      S.duration = Math.max(0.1, Math.min(600, v));
+
+      e.target.value = S.duration;
+
+      updateValues();
+    }
+  );
+
+  /* 移動速度 */
+
+  addListener(
+    document.getElementById('FemmeOverviewSpeed'),
+    'input',
+    function (e) {
+      var v = parseInt(e.target.value, 10);
+
+      if (isNaN(v)) v = 50;
+
+      S.speed = Math.max(1, Math.min(100, v));
+
+      updateValues();
+    }
+  );
+
+  /* ---------- オーバーレイ位置 ---------- */
+
+  function adjustPosition() {
+    var layer = ensureLayer();
+
+    var bar = document.querySelector(
+      '[data-functional-selector="controller-bottom-bar"]'
+    );
+
+    var h = bar
+      ? (bar.getBoundingClientRect().height || 60)
+      : 60;
+
+    /*
+      元の位置：h + 2
+      修正位置：h - 18
+      つまり元より20px下方向
+    */
+
+    layer.style.bottom = (h - 18) + 'px';
+
+    resizeCanvas();
+
+    /* 位置変更後に個体のY座標を再調整 */
+
+    if (S.items.length > 0) {
+      var rect = layer.getBoundingClientRect();
+
+      S.items.forEach(function (item) {
+        item.y = Math.max(0, rect.height - item.height);
+      });
+    }
   }
-  init();
+
+  S.resizeListener = adjustPosition;
+
+  window.addEventListener('resize', S.resizeListener);
+
+  adjustPosition();
+
+  /* ---------- 初期化 ---------- */
+
+  syncUI();
+  updateStatus();
 
   /* ---------- クリーンアップ ---------- */
+
   function onCleanup() {
-    stop();
+    if (S.destroyed) return;
+
+    S.destroyed = true;
+
+    if (S.rafId !== null) {
+      cancelAnimationFrame(S.rafId);
+      S.rafId = null;
+    }
+
+    if (S.randomTimer !== null) {
+      clearTimeout(S.randomTimer);
+      S.randomTimer = null;
+    }
+
     S.listeners.forEach(function (l) {
-      try { l.target.removeEventListener(l.type, l.fn, l.opts); } catch (e) {}
+      try {
+        l.target.removeEventListener(l.type, l.fn);
+      } catch (e) {}
     });
+
     S.listeners = [];
+
     if (S.resizeListener) {
       window.removeEventListener('resize', S.resizeListener);
       S.resizeListener = null;
     }
-    S.initTimers.forEach(function (t) { clearTimeout(t); });
-    S.initTimers.clear();
-    S.loopTimers.forEach(function (t) { clearTimeout(t); });
-    S.loopTimers.clear();
-    if (S.rafId) { cancelAnimationFrame(S.rafId); S.rafId = null; }
-    var layer = document.getElementById('FemmeOverviewLayer');
-    if (layer && layer.parentNode) layer.parentNode.removeChild(layer);
-    ['FemmeOverviewStyle'].forEach(function (id) {
-      var el = document.getElementById(id);
-      if (el && el.parentNode) el.parentNode.removeChild(el);
-    });
-    if (panel) panel.innerHTML = '';
+
+    S.items = [];
+
+    if (S.video) {
+      S.video.pause();
+      S.video.removeAttribute('src');
+      S.video.load();
+      S.video = null;
+    }
+
+    if (S.objectUrl) {
+      URL.revokeObjectURL(S.objectUrl);
+      S.objectUrl = null;
+    }
+
+    if (S.layer && S.layer.parentNode) {
+      S.layer.parentNode.removeChild(S.layer);
+    }
+
+    var style = document.getElementById('FemmeOverviewStyle');
+
+    if (style) {
+      style.remove();
+    }
+
+    if (panel) {
+      panel.innerHTML = '';
+    }
+
     window.__xmiIOLFemme = null;
   }
 
   if (typeof window.xmiIOL.onCleanup === 'function') {
     window.xmiIOL.onCleanup(onCleanup);
   } else {
-    if (!window.__xmiIOL_cleanups) window.__xmiIOL_cleanups = [];
+    if (!window.__xmiIOL_cleanups) {
+      window.__xmiIOL_cleanups = [];
+    }
+
     window.__xmiIOL_cleanups.push(onCleanup);
   }
 
+  /* ---------- 外部API ---------- */
+
   window.__xmiIOLFemme = {
-    start: start,
-    stop: stop,
-    getState: function () { return S; },
-    panel: panel,
-    destroy: onCleanup
+    summon: summon,
+
+    setRandom: setRandom,
+
+    getState: function () {
+      return S;
+    },
+
+    destroy: onCleanup,
+
+    panel: panel
   };
+
 })();

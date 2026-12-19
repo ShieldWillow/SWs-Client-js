@@ -18,13 +18,35 @@
 
   // ===== スプライト仕様（4096x4096 または 8192x8192 / 16x16 タイル / 最大256フレーム） =====
   var SHEET_SIZES = [4096, 8192];
-  var COLS = 16;                    // 両サイズとも16列
-  var MAX_FRAMES = COLS * COLS;     // = 256
+  var COLS = 16;
+  var MAX_FRAMES = COLS * COLS;
   var FPS = 60;
+
+  // フォールバック候補の最大数（fail + low の2つ）
+  var MAX_FALLBACK_CANDIDATES = 2;
 
   function isAllowedSheetSize(w, h) {
     return w === h && SHEET_SIZES.indexOf(w) !== -1;
   }
+
+  // ===== 端末性能の自動判定 =====
+  // navigator.deviceMemory は 0.25 / 0.5 / 1 / 2 / 4 / 8 の離散値を返す仕様。
+  // 8 が上限でキャップされるため、8 より大きい値は返らない。
+  // 4GB 以下を低性能端末とみなす。
+  var LOW_END_DEVICE = (function () {
+    try {
+      var mem = navigator.deviceMemory;
+      if (typeof mem === 'number' && isFinite(mem)) {
+        return mem <= 4;
+      }
+    } catch (e) {}
+    return false;
+  })();
+
+  console.log('[xmiIOL avatar] 端末性能判定: ' +
+    (LOW_END_DEVICE ? '低性能 (deviceMemory <= 4GB)' : '通常') +
+    ' / deviceMemory=' + (navigator.deviceMemory || 'unknown') +
+    ' (deviceMemory は 8 でキャップされる)');
 
   // ===== WSフック =====
   var myPlayerName = null;
@@ -257,7 +279,6 @@
     } catch (e) { return false; }
   }
 
-  // ===== scale 適用（Proxy + 毎フレーム強制補正） =====
   function applyScale(node, scale) {
     if (!node || !node.scale) return;
     if (typeof scale !== 'number' || !isFinite(scale) || scale <= 0) scale = 1.0;
@@ -448,7 +469,7 @@
     });
   }
 
-  // ===== KTX2 判定/ロード =====
+  // ===== KTX2 判定 =====
   function isKtx2Url(url) {
     if (!url) return false;
     var s = String(url);
@@ -487,24 +508,48 @@
     return bt;
   }
 
-  function loadKtx2BaseTexture(url) {
-    var PIXI = window.PIXI;
-    if (!PIXI) return Promise.reject(new Error('PIXI が見つかりません'));
+  function ktx2ProcessResult(result) {
+    return validateKtx2BaseTexture(extractBaseTextureFromResult(result));
+  }
 
-    function processResult(result) {
-      return validateKtx2BaseTexture(extractBaseTextureFromResult(result));
+  // ===== KTX2 ロード =====
+  function loadKtx2BaseTexture(url) {
+    if (window.PIXI) {
+      var r = tryLoadKtx2ViaPixi(window.PIXI, url);
+      if (r) return r;
     }
 
+    var altGlobals = [window.__PIXI__, window.pixi, window.PixiJS];
+    for (var i = 0; i < altGlobals.length; i++) {
+      if (altGlobals[i]) {
+        var r2 = tryLoadKtx2ViaPixi(altGlobals[i], url);
+        if (r2) return r2;
+      }
+    }
+
+    var app = getApp();
+    if (app && app.loader) {
+      return loadKtx2ViaAppLoader(app, url);
+    }
+
+    return Promise.reject(new Error(
+      'PIXI / KTX2 ローダーが見つかりません (window.PIXI 非公開・app.loader なし)。' +
+      'フォールバックを試みます'
+    ));
+  }
+
+  function tryLoadKtx2ViaPixi(PIXI, url) {
+    if (!PIXI) return null;
     var attempts = [];
 
     if (PIXI.KTX2Loader && typeof PIXI.KTX2Loader.load === 'function') {
       attempts.push(function () {
-        return Promise.resolve(PIXI.KTX2Loader.load(url)).then(processResult);
+        return Promise.resolve(PIXI.KTX2Loader.load(url)).then(ktx2ProcessResult);
       });
     }
     if (PIXI.Assets && typeof PIXI.Assets.load === 'function') {
       attempts.push(function () {
-        return Promise.resolve(PIXI.Assets.load(url)).then(processResult);
+        return Promise.resolve(PIXI.Assets.load(url)).then(ktx2ProcessResult);
       });
     }
     if (PIXI.Loader) {
@@ -520,10 +565,8 @@
                   resolve(validateKtx2BaseTexture(res.texture.baseTexture));
                 } else if (res && res.textures && res.textures[0]) {
                   resolve(validateKtx2BaseTexture(res.textures[0].baseTexture));
-                } else if (res && res.data) {
-                  reject(new Error('Loader が texture を返しませんでした'));
                 } else {
-                  reject(new Error('Loader が該当 URL を解決できませんでした'));
+                  reject(new Error('Loader が texture を返しませんでした'));
                 }
               } catch (e) { reject(e); }
             });
@@ -535,26 +578,70 @@
       });
     }
 
-    if (attempts.length === 0) {
-      return Promise.reject(new Error('利用可能な KTX2 ローダーがありません (PIXI.KTX2Loader / PIXI.Assets / PIXI.Loader)'));
-    }
+    if (attempts.length === 0) return null;
 
     return new Promise(function (resolve, reject) {
-      var i = 0;
-      var lastErr = null;
+      var idx = 0, lastErr = null;
       function next() {
-        if (i >= attempts.length) {
-          reject(new Error('KTX2 ロード失敗: ' + (lastErr && lastErr.message ? lastErr.message : 'unknown')));
+        if (idx >= attempts.length) {
+          reject(new Error('KTX2 ロード失敗: ' +
+            (lastErr && lastErr.message ? lastErr.message : 'unknown')));
           return;
         }
-        var idx = i++;
-        attempts[idx]().then(resolve).catch(function (err) {
+        var i = idx++;
+        attempts[i]().then(resolve).catch(function (err) {
           lastErr = err;
-          console.warn('[xmiIOL avatar] KTX2 ローダー試行 #' + idx + ' 失敗:', err);
+          console.warn('[xmiIOL avatar] KTX2 attempt #' + i + ' 失敗:', err);
           next();
         });
       }
       next();
+    });
+  }
+
+  function loadKtx2ViaAppLoader(app, url) {
+    if (!app || !app.loader) {
+      return Promise.reject(new Error('app.loader がありません'));
+    }
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var timeoutId = setTimeout(function () {
+        if (done) return;
+        done = true;
+        reject(new Error('KTX2 ローダータイムアウト (15s)'));
+      }, 15000);
+
+      try {
+        var loader = app.loader;
+        var LoaderCtor = loader.constructor;
+        var useLoader = loader;
+        if (typeof LoaderCtor === 'function') {
+          try { useLoader = new LoaderCtor(); } catch (e) { useLoader = loader; }
+        }
+
+        useLoader.add(url);
+        useLoader.load(function (l, resources) {
+          if (done) return;
+          done = true;
+          clearTimeout(timeoutId);
+          try {
+            var res = resources[url];
+            if (!res) { reject(new Error('リソースが見つかりません: ' + url)); return; }
+            if (res.texture && res.texture.baseTexture) {
+              resolve(validateKtx2BaseTexture(res.texture.baseTexture));
+            } else if (res.textures && res.textures[0] && res.textures[0].baseTexture) {
+              resolve(validateKtx2BaseTexture(res.textures[0].baseTexture));
+            } else {
+              reject(new Error('リソースに texture が含まれていません'));
+            }
+          } catch (e) { reject(e); }
+        });
+      } catch (e) {
+        if (done) return;
+        done = true;
+        clearTimeout(timeoutId);
+        reject(e);
+      }
     });
   }
 
@@ -620,18 +707,116 @@
     });
   }
 
-  function loadSpriteSource(url) {
-    if (isKtx2Url(url)) {
-      return loadKtx2BaseTexture(url).then(function (bt) {
-        return { type: 'baseTexture', data: bt };
+  // ===== フォールバック候補の生成 =====
+  // 端末性能で優先順位を切り替える:
+  //   通常端末:   fallback_fail → fallback_low
+  //   低性能端末: fallback_low → fallback_fail
+  // どちらも未指定なら空配列。
+  function buildFallbackCandidates(url, sheetKey) {
+    if (!url) return [];
+    if (!isKtx2Url(url)) return [];
+
+    if (!sheetKey || !SHEETS[sheetKey] || !Array.isArray(SHEETS[sheetKey].fallbacks)) {
+      return [];
+    }
+
+    var list = SHEETS[sheetKey].fallbacks; // [fail, low] の順
+    var ordered;
+    if (LOW_END_DEVICE) {
+      ordered = [];
+      if (list[1]) ordered.push(list[1]); // low
+      if (list[0]) ordered.push(list[0]); // fail
+    } else {
+      ordered = list.slice();
+    }
+    return ordered.slice(0, MAX_FALLBACK_CANDIDATES);
+  }
+
+  // ===== フォールバック付きロード =====
+  // メイン URL が KTX2 なら:
+  //   通常端末:               KTX2 → fail → low
+  //   低性能端末 + low あり:  low → fail（KTX2 は最初から試さない）
+  //   低性能端末 + low なし:  KTX2 → fail（main にフォールバック）
+  // KTX2 以外（PNG 等）ならそのまま loadBitmap。
+  function loadSpriteSource(url, sheetKey) {
+    if (!isKtx2Url(url)) {
+      return loadBitmap(url).then(function (bmp) {
+        return { type: 'bitmap', data: bmp };
       });
     }
-    return loadBitmap(url).then(function (bmp) {
-      return { type: 'bitmap', data: bmp };
+
+    var candidates = buildFallbackCandidates(url, sheetKey);
+    var chain = [];
+
+    // 低性能端末で fallback_low が指定されている場合のみ KTX2 をスキップ
+    var hasLowFallback = LOW_END_DEVICE && candidates.length > 0 &&
+      SHEETS[sheetKey] && Array.isArray(SHEETS[sheetKey].fallbacks) &&
+      SHEETS[sheetKey].fallbacks.length >= 2 && !!SHEETS[sheetKey].fallbacks[1];
+
+    if (!hasLowFallback) {
+      chain.push({
+        label: 'KTX2',
+        loader: function () {
+          return loadKtx2BaseTexture(url).then(function (bt) {
+            return { type: 'baseTexture', data: bt };
+          });
+        }
+      });
+    } else {
+      console.log('[xmiIOL avatar] 低性能端末 + fallback_low ありのため KTX2 をスキップします: ' + url);
+    }
+
+    candidates.forEach(function (c, i) {
+      chain.push({
+        label: (LOW_END_DEVICE ? 'low優先候補' : 'fallback候補') + (i + 1),
+        loader: function () {
+          return loadBitmap(c).then(function (bmp) {
+            return { type: 'bitmap', data: bmp, url: c };
+          });
+        }
+      });
+    });
+
+    var idx = 0;
+    var errors = [];
+    return new Promise(function (resolve, reject) {
+      function next() {
+        if (idx >= chain.length) {
+          reject(new Error(errors.join(' / ') || '利用可能な読み込み経路がありません'));
+          return;
+        }
+        var entry = chain[idx++];
+        entry.loader().then(function (src) {
+          if (entry.label !== 'KTX2') {
+            console.log('[xmiIOL avatar] ' + entry.label + ' で成功: ' + (src.url || url));
+          }
+          resolve(src);
+        }).catch(function (err) {
+          errors.push(entry.label + '(' + (err && err.message ? err.message : err) + ')');
+          console.warn('[xmiIOL avatar] ' + entry.label + ' 失敗:', err);
+          next();
+        });
+      }
+      next();
     });
   }
 
-  // tileW/tileH を受け取る形に変更
+  // ===== ブラウザキャッシュを温めるためだけの fetch =====
+  function warmupFetchOnly(url) {
+    if (!url) return Promise.resolve(false);
+    return fetch(url, { cache: 'force-cache' }).then(function (res) {
+      if (!res.ok) return false;
+      return res.blob().then(function (blob) {
+        blob = null;
+        return true;
+      });
+    }).catch(function (err) {
+      console.warn('[xmiIOL avatar] warmup fetch 失敗: ' + url + ' / ' + (err && err.message ? err.message : err));
+      return false;
+    });
+  }
+
+  // ===== スプライトシートの forceFrame =====
   function forceFrame(tex, frameIdx, tileW, tileH) {
     if (!tileW || !tileH) return false;
     if (frameIdx < 0 || frameIdx >= MAX_FRAMES) frameIdx = ((frameIdx % MAX_FRAMES) + MAX_FRAMES) % MAX_FRAMES;
@@ -754,7 +939,6 @@
     return null;
   }
 
-  // 戻り値を { textures, tileW, tileH } に変更
   function buildOwnTextures(node, source, frames) {
     if (!node || !node.textures || !node.textures[0]) {
       console.warn('[xmiIOL avatar] node.textures[0] missing');
@@ -969,13 +1153,9 @@
 
     if (!st) {
       st = {
-        node: node,
-        textures: ownTextures,
-        frames: frames,
-        frameIndex: 0,
-        scale: SHEETS[name].scale || 1.0,
-        tileW: tileW,
-        tileH: tileH
+        node: node, textures: ownTextures, frames: frames,
+        frameIndex: 0, scale: SHEETS[name].scale || 1.0,
+        tileW: tileW, tileH: tileH
       };
     } else {
       st.node = node;
@@ -1018,11 +1198,8 @@
         return state;
       }
       prebuilt.push({
-        name: name,
-        node: node,
-        textures: built.textures,
-        tileW: built.tileW,
-        tileH: built.tileH,
+        name: name, node: node,
+        textures: built.textures, tileW: built.tileW, tileH: built.tileH,
         frames: frames
       });
     }
@@ -1053,13 +1230,9 @@
       applyScale(node, SHEETS[name].scale || 1.0);
 
       var st = {
-        node: node,
-        textures: ownTextures,
-        frames: frames,
-        frameIndex: 0,
-        scale: SHEETS[name].scale || 1.0,
-        tileW: tileW,
-        tileH: tileH
+        node: node, textures: ownTextures, frames: frames,
+        frameIndex: 0, scale: SHEETS[name].scale || 1.0,
+        tileW: tileW, tileH: tileH
       };
 
       if (name === 'deathMiddleLayer' && sources.dieIdle && DIE_IDLE) {
@@ -1126,6 +1299,30 @@
           }
         }
       } catch (e) { console.error('reinject error: ' + e.message); }
+
+      // ===== die / die_idle の遅延ロード =====
+      // 死亡状態（deathMiddleLayer.visible === true）を検知したら、
+      // まだ sources に無い deathMiddleLayer / dieIdle を遅延ロードする。
+      try {
+        var stD = injectState && injectState.nodes && injectState.nodes.deathMiddleLayer;
+        var stNodeD = stD && stD.node;
+        if (stNodeD && !stNodeD._destroyed && stNodeD.visible) {
+          if (!injectState.sources.deathMiddleLayer || !injectState.sources.dieIdle) {
+            ensureDeathSourcesLoaded(injectState.sources).then(function () {
+              try {
+                var pp = window.__player;
+                if (pp && injectState && injectState.alive) {
+                  var st2 = injectState.nodes.deathMiddleLayer;
+                  if (st2) {
+                    var newSt = injectNode(pp, 'deathMiddleLayer', st2, injectState.sources);
+                    if (newSt) injectState.nodes.deathMiddleLayer = newSt;
+                  }
+                }
+              } catch (e) {}
+            });
+          }
+        }
+      } catch (e) {}
 
       nicknameTick++;
       if (nicknameTick >= 60) {
@@ -1323,11 +1520,22 @@
 
     var fileMap = {};
 
+    // fallbacks は [fail, low] の順で保持（順序は端末性能で入れ替える）
+    function collectFallbacks(prefix) {
+      var out = [];
+      var failUrl = profile[prefix + '_fallback_fail'];
+      var lowUrl = profile[prefix + '_fallback_low'];
+      if (failUrl) out.push(resolveUrl(failUrl));
+      if (lowUrl) out.push(resolveUrl(lowUrl));
+      return out;
+    }
+
     if (profile.idle) {
       SHEETS.bodyIdle = {
         file: profile.idle,
         frames: parseIntOrCap(profile.idle_frame, 45, MAX_FRAMES),
-        scale: parseFloatOr(profile.idle_Scale, 1.0)
+        scale: parseFloatOr(profile.idle_Scale, 1.0),
+        fallbacks: collectFallbacks('idle')
       };
       fileMap.bodyIdle = resolveUrl(profile.idle);
       SHEET_OFFSETS.bodyIdle = {
@@ -1339,7 +1547,8 @@
       SHEETS.bodyRunning = {
         file: profile.walk,
         frames: parseIntOrCap(profile.walk_frame, 45, MAX_FRAMES),
-        scale: parseFloatOr(profile.walk_Scale, 1.0)
+        scale: parseFloatOr(profile.walk_Scale, 1.0),
+        fallbacks: collectFallbacks('walk')
       };
       fileMap.bodyRunning = resolveUrl(profile.walk);
       SHEET_OFFSETS.bodyRunning = {
@@ -1351,7 +1560,8 @@
       SHEETS.deathMiddleLayer = {
         file: profile.die,
         frames: parseIntOrCap(profile.die_frame, 50, MAX_FRAMES),
-        scale: parseFloatOr(profile.die_Scale, 1.0)
+        scale: parseFloatOr(profile.die_Scale, 1.0),
+        fallbacks: collectFallbacks('die')
       };
       fileMap.deathMiddleLayer = resolveUrl(profile.die);
       SHEET_OFFSETS.deathMiddleLayer = {
@@ -1363,7 +1573,8 @@
       DIE_IDLE = {
         file: profile.die_idle,
         frames: parseIntOrCap(profile.die_idle_frame, 30, MAX_FRAMES),
-        scale: parseFloatOr(profile.die_idle_Scale, 1.0)
+        scale: parseFloatOr(profile.die_idle_Scale, 1.0),
+        fallbacks: collectFallbacks('die_idle')
       };
       fileMap.dieIdle = resolveUrl(profile.die_idle);
       SHEET_OFFSETS.dieIdle = {
@@ -1390,10 +1601,39 @@
       return;
     }
 
+    var normalKeys = keys.filter(function (k) {
+      return k !== 'deathMiddleLayer' && k !== 'dieIdle';
+    });
+    var warmupKeys = keys.filter(function (k) {
+      return k === 'deathMiddleLayer' || k === 'dieIdle';
+    });
+
+    // warmup 対象の URL 一覧（端末性能で優先順位を反映したフォールバック候補も含む）
+    var warmupUrls = [];
+    warmupKeys.forEach(function (k) {
+      var url = fileMap[k];
+      if (!url) return;
+      // 低性能端末 + fallback_low ありなら KTX2 を温めない
+      var skipKtx2 = LOW_END_DEVICE &&
+        SHEETS[k] && Array.isArray(SHEETS[k].fallbacks) &&
+        SHEETS[k].fallbacks.length >= 2 && !!SHEETS[k].fallbacks[1];
+      if (!skipKtx2) warmupUrls.push(url);
+      if (isKtx2Url(url)) {
+        buildFallbackCandidates(url, k).forEach(function (c) { warmupUrls.push(c); });
+      }
+    });
+
+    var warmupPromise = Promise.all(warmupUrls.map(function (u) {
+      return warmupFetchOnly(u);
+    })).then(function (results) {
+      var okCount = results.filter(function (r) { return r; }).length;
+      console.log('[xmiIOL avatar] warmup 完了: ' + okCount + '/' + warmupUrls.length + ' 件');
+    });
+
     var sources = {};
     var failed = [];
-    Promise.all(keys.map(function (k) {
-      return loadSpriteSource(fileMap[k]).then(function (src) {
+    Promise.all(normalKeys.map(function (k) {
+      return loadSpriteSource(fileMap[k], k).then(function (src) {
         sources[k] = src;
       }).catch(function (e) {
         failed.push(k + ': ' + (e && e.message ? e.message : e));
@@ -1402,13 +1642,51 @@
       if (failed.length > 0) {
         statusEl.textContent = '一部読込失敗: ' + failed.join(' / ');
       } else {
-        statusEl.textContent = 'プロファイル「' + (profile.title || '') + '」を適用しました';
+        statusEl.textContent = 'プロファイル「' + (profile.title || '') + '」を適用しました' +
+          (LOW_END_DEVICE ? '（低性能端末モード）' : '');
       }
       window.__amiyaBitmaps = sources;
       if (Object.keys(sources).length > 0) {
         startInjectLoop(sources);
       }
+      return warmupPromise;
     });
+  }
+
+  // ===== die / die_idle の遅延ロード =====
+  var lateLoadPromise = null;
+  function ensureDeathSourcesLoaded(sources) {
+    var needKeys = [];
+    if (SHEETS.deathMiddleLayer && !sources.deathMiddleLayer) needKeys.push('deathMiddleLayer');
+    if (DIE_IDLE && !sources.dieIdle) needKeys.push('dieIdle');
+
+    if (needKeys.length === 0) {
+      return Promise.resolve(sources);
+    }
+
+    if (lateLoadPromise) return lateLoadPromise;
+
+    var fileMap = {};
+    if (SHEETS.deathMiddleLayer && !sources.deathMiddleLayer) {
+      fileMap.deathMiddleLayer = resolveUrl(SHEETS.deathMiddleLayer.file);
+    }
+    if (DIE_IDLE && !sources.dieIdle) {
+      fileMap.dieIdle = resolveUrl(DIE_IDLE.file);
+    }
+
+    lateLoadPromise = Promise.all(Object.keys(fileMap).map(function (k) {
+      return loadSpriteSource(fileMap[k], k).then(function (src) {
+        sources[k] = src;
+        console.log('[xmiIOL avatar] 遅延ロード成功: ' + k + (src.url ? ' (' + src.url + ')' : ''));
+      }).catch(function (e) {
+        console.warn('[xmiIOL avatar] 遅延ロード失敗: ' + k + ' / ' + (e && e.message ? e.message : e));
+      });
+    })).then(function () {
+      lateLoadPromise = null;
+      return sources;
+    });
+
+    return lateLoadPromise;
   }
 
   // ===== config.yaml =====
@@ -1567,7 +1845,7 @@
   islandProfile.appendChild(rowPlayer);
 
   var statusEl = makeStatus();
-  statusEl.textContent = 'プロファイル未読込';
+  statusEl.textContent = 'プロファイル未読込' + (LOW_END_DEVICE ? '（低性能端末モード）' : '');
   islandProfile.appendChild(statusEl);
   panel.appendChild(islandProfile);
 
@@ -1718,6 +1996,7 @@
     parseAvatarYaml: parseAvatarYaml,
     fetchAvatarYaml: fetchAvatarYaml,
     buildSheetsFromProfile: buildSheetsFromProfile,
+    buildFallbackCandidates: buildFallbackCandidates,
     resolveUrl: resolveUrl,
     getProfiles: function () { return profiles; },
     loadProfiles: loadProfiles,
@@ -1725,12 +2004,16 @@
     isKtx2Url: isKtx2Url,
     loadKtx2BaseTexture: loadKtx2BaseTexture,
     loadSpriteSource: loadSpriteSource,
+    ensureDeathSourcesLoaded: ensureDeathSourcesLoaded,
+    isLowEndDevice: function () { return LOW_END_DEVICE; },
     panel: panel,
     destroy: destroyAll,
     spec: {
       allowedSheetSizes: SHEET_SIZES,
       cols: COLS,
-      maxFrames: MAX_FRAMES
+      maxFrames: MAX_FRAMES,
+      maxFallbackCandidates: MAX_FALLBACK_CANDIDATES,
+      lowEndDevice: LOW_END_DEVICE
     }
   };
 })();

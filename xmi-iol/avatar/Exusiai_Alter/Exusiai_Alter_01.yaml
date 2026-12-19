@@ -1,17 +1,29 @@
 idle: Exusiai_Alter/Exusiai_Alter_relax.ktx2
+idle_fallback_fail: Exusiai_Alter/Exusiai_Alter_relax.png
+idle_fallback_low: Exusiai_Alter/Exusiai_Alter_relax_low.png
 idle_frame: 228
 idle_Scale: 1.75
+idle_Scale_Low: 3.5
 
 walk: Exusiai_Alter/Exusiai_Alter_move.ktx2
+walk_fallback_fail: Exusiai_Alter/Exusiai_Alter_move.png
+walk_fallback_low: Exusiai_Alter/Exusiai_Alter_move_low.png
 walk_frame: 53
 walk_Scale: 1.75
+walk_Scale_Low: 3.5
 
 die: Exusiai_Alter/Exusiai_Alter_die.ktx2
+die_fallback_fail: Exusiai_Alter/Exusiai_Alter_die.png
+die_fallback_low: Exusiai_Alter/Exusiai_Alter_die_low.png
 die_frame: 43
 die_Scale: 1.75
+die_Scale_Low: 3.5
 
 die_idle: Exusiai_Alter/Exusiai_Alter_sleep.ktx2
+die_idle_fallback_fail: Exusiai_Alter/Exusiai_Alter_sleep.png
+die_idle_fallback_low: Exusiai_Alter/Exusiai_Alter_sleep_low.png
 die_idle_frame: 123
 die_idle_Scale: 1.75
+die_idle_Scale_Low: 3.5
 
 Name_Height: -80

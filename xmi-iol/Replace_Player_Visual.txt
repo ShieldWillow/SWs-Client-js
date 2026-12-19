@@ -17,7 +17,7 @@
   var injectState = null;
   var avatarLoop = null;
 
-  // ===== スプライト仕様（4096x4096 または 8192x8192 / 16x16 タイル / 最大256フレーム） =====
+  // ===== スプライト仕様 =====
   var SHEET_SIZES = [4096, 8192];
   var COLS = 16;
   var MAX_FRAMES = COLS * COLS;
@@ -27,7 +27,7 @@
     return w === h && SHEET_SIZES.indexOf(w) !== -1;
   }
 
-  // ===== 端末性能の自動判定（OS ベース） =====
+  // ===== 端末性能の自動判定 =====
   var LOW_END_DEVICE_AUTO = (function () {
     try {
       var ua = navigator.userAgent || '';
@@ -39,7 +39,6 @@
     return false;
   })();
 
-  // modeOverride: null=自動, 'high', 'low'
   var modeOverride = null;
   try {
     var savedMode = localStorage.getItem(MODE_OVERRIDE_KEY);
@@ -280,7 +279,6 @@
     } catch (e) {}
   }
 
-  // ===== scale フック生存チェック =====
   function isScaleHookAlive(node) {
     if (!node || !node.__amiyaScaleHooked) return false;
     try {
@@ -419,7 +417,6 @@
     } catch (e) {}
   }
 
-  // ===== HIDE ノードの currentFrame クラッシュ対策 =====
   function clampCurrentFrame(node) {
     if (!node) return;
     try {
@@ -718,8 +715,8 @@
   }
 
   // ===== フォールバック候補の生成 =====
-  // high モード: fallback_fail のみ
-  // low  モード: fallback_low のみ（無ければ fallback_fail）
+  // high: fallback_fail のみ
+  // low : fallback_low があればそれのみ、無ければ fallback_fail
   function buildFallbackCandidates(url, sheetKey) {
     if (!url) return [];
     if (!isKtx2Url(url)) return [];
@@ -733,18 +730,15 @@
     var lowUrl = list[1] || null;
 
     if (isLowMode()) {
-      // low: fallback_low があればそれだけ。無ければ fallback_fail。
       if (lowUrl) return [{ url: lowUrl, role: 'low' }];
       if (failUrl) return [{ url: failUrl, role: 'fail' }];
       return [];
     } else {
-      // high: fallback_fail のみ（fallback_low は使わない）
       if (failUrl) return [{ url: failUrl, role: 'fail' }];
       return [];
     }
   }
 
-  // ===== 有効スケールの取得 =====
   function getEffectiveScale(sheetDef, source) {
     if (!sheetDef) return 1.0;
     var isLow = !!(source && source.role === 'low');
@@ -766,7 +760,6 @@
     var candidates = buildFallbackCandidates(url, sheetKey);
     var chain = [];
 
-    // low モードで fallback_low が存在する場合のみ KTX2 をスキップ
     var hasLowFallback = isLowMode() && candidates.length === 1 &&
       candidates[0].role === 'low';
 
@@ -820,7 +813,7 @@
     });
   }
 
-  // ===== スプライトシートの forceFrame =====
+  // ===== forceFrame =====
   function forceFrame(tex, frameIdx, tileW, tileH) {
     if (!tileW || !tileH) return false;
     if (frameIdx < 0 || frameIdx >= MAX_FRAMES) frameIdx = ((frameIdx % MAX_FRAMES) + MAX_FRAMES) % MAX_FRAMES;
@@ -1132,6 +1125,26 @@
     } catch (e) {}
   }
 
+  // ===== dieIdle は deathMiddleLayer の内部状態として扱う =====
+  function attachDieIdle(st, node, sources) {
+    if (!sources.dieIdle || !SHEETS.dieIdle) return;
+    var dieIdleDef = SHEETS.dieIdle;
+    var idleFrames = dieIdleDef.frames;
+    if (idleFrames > MAX_FRAMES) idleFrames = MAX_FRAMES;
+    var idleBuilt = buildOwnTextures(node, sources.dieIdle, idleFrames);
+    if (!idleBuilt) {
+      console.warn('[xmiIOL avatar] dieIdle の buildOwnTextures に失敗');
+      return;
+    }
+    st.idleTextures = idleBuilt.textures;
+    st.idleFrames = idleFrames;
+    st.idleTileW = idleBuilt.tileW;
+    st.idleTileH = idleBuilt.tileH;
+    st.idleScale = getEffectiveScale(dieIdleDef, sources.dieIdle);
+    st.dieStage = 'die';
+    st.transitionLogged = false;
+  }
+
   function injectNode(pp, name, st, sources) {
     var node = find(pp, name);
     if (!node) return null;
@@ -1172,19 +1185,8 @@
       st.tileW = tileW;
       st.tileH = tileH;
     }
-    if (name === 'deathMiddleLayer' && sources.dieIdle && DIE_IDLE) {
-      var idleFrames = DIE_IDLE.frames;
-      if (idleFrames > MAX_FRAMES) idleFrames = MAX_FRAMES;
-      var idleBuilt = buildOwnTextures(node, sources.dieIdle, idleFrames);
-      if (idleBuilt) {
-        st.idleTextures = idleBuilt.textures;
-        st.idleFrames = idleFrames;
-        st.idleTileW = idleBuilt.tileW;
-        st.idleTileH = idleBuilt.tileH;
-        st.idleScale = getEffectiveScale(DIE_IDLE, sources.dieIdle);
-        st.dieStage = 'die';
-        st.transitionLogged = false;
-      }
+    if (name === 'deathMiddleLayer') {
+      attachDieIdle(st, node, sources);
     }
     return st;
   }
@@ -1194,6 +1196,8 @@
 
     var prebuilt = [];
     for (var name in SHEETS) {
+      // dieIdle は deathMiddleLayer の内部状態。単体ノード注入はしない。
+      if (name === 'dieIdle') continue;
       var node = find(pp, name);
       if (!node || !sources[name]) continue;
       if (!node.textures || !node.textures[0]) continue;
@@ -1244,20 +1248,11 @@
         tileW: tileW, tileH: tileH
       };
 
-      if (name === 'deathMiddleLayer' && sources.dieIdle && DIE_IDLE) {
-        var idleFrames = DIE_IDLE.frames;
-        if (idleFrames > MAX_FRAMES) idleFrames = MAX_FRAMES;
-        var idleBuilt = buildOwnTextures(node, sources.dieIdle, idleFrames);
-        if (idleBuilt) {
-          st.idleTextures = idleBuilt.textures;
-          st.idleFrames = idleFrames;
-          st.idleTileW = idleBuilt.tileW;
-          st.idleTileH = idleBuilt.tileH;
-          st.idleScale = getEffectiveScale(DIE_IDLE, sources.dieIdle);
-          st.dieStage = 'die';
-          st.transitionLogged = false;
+      if (name === 'deathMiddleLayer') {
+        attachDieIdle(st, node, sources);
+        if (st.idleTextures) {
           console.log('[xmiIOL avatar] deathMiddleLayer idle ready (die=' +
-            frames + ', idle=' + idleFrames + ')');
+            frames + ', idle=' + st.idleFrames + ')');
         }
       }
 
@@ -1303,6 +1298,7 @@
         if (foundP && isAlive(foundP)) {
           hideNodes(foundP);
           for (var name in SHEETS) {
+            if (name === 'dieIdle') continue; // dieIdle は deathMiddleLayer 内で扱う
             var st = injectState.nodes[name];
             if (!st || !isAlive(st.node) || !isInContainer(st.node, foundP)) {
               var newSt = injectNode(foundP, name, st || null, sources);
@@ -1357,7 +1353,6 @@
             if (st.dieStage === 'die') {
               st.frameIndex += dt * FPS;
               if (st.frameIndex >= st.frames) {
-                // die 終了 → idle へ遷移（このフレームで idle[0] を表示）
                 st.dieStage = 'idle';
                 st.frameIndex = 0;
 
@@ -1376,7 +1371,6 @@
                     st.frames + ', idle=' + st.idleFrames + ')');
                 }
               } else {
-                // die フレーム描画
                 curTileW = st.tileW;
                 curTileH = st.tileH;
                 applyOffset(node, 'deathMiddleLayer');
@@ -1388,7 +1382,6 @@
                 node.__amiyaFrame = frameIdx;
               }
             } else {
-              // idle ステージ（ループ）
               curTileW = st.idleTileW || st.tileW;
               curTileH = st.idleTileH || st.tileH;
               applyOffset(node, 'dieIdle');
@@ -1401,7 +1394,6 @@
               node.__amiyaFrame = frameIdx;
             }
           } else {
-            // 非表示：次回の死亡に備えてリセット
             curTileW = st.tileW;
             curTileH = st.tileH;
             applyOffset(node, 'deathMiddleLayer');
@@ -1597,6 +1589,8 @@
         fallbacks: collectFallbacks('die_idle')
       };
       if (DIE_IDLE.scaleLow <= 0) delete DIE_IDLE.scaleLow;
+      // ★ SHEETS にも登録（loadSpriteSource / buildFallbackCandidates / getEffectiveScale が参照するため）
+      SHEETS.dieIdle = DIE_IDLE;
       fileMap.dieIdle = resolveUrl(profile.die_idle);
       SHEET_OFFSETS.dieIdle = {
         x: parseOffsetVal(profile.die_idle_offset_x),
@@ -1627,6 +1621,8 @@
     Promise.all(keys.map(function (k) {
       return loadSpriteSource(fileMap[k], k).then(function (src) {
         sources[k] = src;
+        console.log('[xmiIOL avatar] loaded ' + k + ' (type=' + src.type +
+          (src.role ? ', role=' + src.role : '') + ')');
       }).catch(function (e) {
         failed.push(k + ': ' + (e && e.message ? e.message : e));
       });

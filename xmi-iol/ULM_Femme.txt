@@ -12,7 +12,7 @@
 
   var S = {
     count: 50,
-    duration: 60,
+    duration: 72,
     speed: 50,
     offset: 15,
     random: false,

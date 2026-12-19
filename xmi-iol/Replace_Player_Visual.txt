@@ -709,9 +709,9 @@
 
   // ===== フォールバック候補の生成 =====
   // 端末性能で優先順位を切り替える:
-  //   通常端末:   fallback_fail → fallback_low
-  //   低性能端末: fallback_low → fallback_fail
-  // どちらも未指定なら空配列。
+  //   通常端末:   fallback_fail(role=fail) → fallback_low(role=low)
+  //   低性能端末: fallback_low(role=low) → fallback_fail(role=fail)
+  // 各候補に role を持たせる。low の時だけ Scale_Low を使う。
   function buildFallbackCandidates(url, sheetKey) {
     if (!url) return [];
     if (!isKtx2Url(url)) return [];
@@ -724,20 +724,29 @@
     var ordered;
     if (LOW_END_DEVICE) {
       ordered = [];
-      if (list[1]) ordered.push(list[1]); // low
-      if (list[0]) ordered.push(list[0]); // fail
+      if (list[1]) ordered.push({ url: list[1], role: 'low' });
+      if (list[0]) ordered.push({ url: list[0], role: 'fail' });
     } else {
-      ordered = list.slice();
+      ordered = [];
+      if (list[0]) ordered.push({ url: list[0], role: 'fail' });
+      if (list[1]) ordered.push({ url: list[1], role: 'low' });
     }
     return ordered.slice(0, MAX_FALLBACK_CANDIDATES);
   }
 
+  // ===== 有効スケールの取得 =====
+  // source が fallback_low 経由なら scaleLow を、そうでなければ scale を返す。
+  function getEffectiveScale(sheetDef, source) {
+    if (!sheetDef) return 1.0;
+    var isLow = !!(source && source.role === 'low');
+    if (isLow && typeof sheetDef.scaleLow === 'number' &&
+        isFinite(sheetDef.scaleLow) && sheetDef.scaleLow > 0) {
+      return sheetDef.scaleLow;
+    }
+    return sheetDef.scale || 1.0;
+  }
+
   // ===== フォールバック付きロード =====
-  // メイン URL が KTX2 なら:
-  //   通常端末:               KTX2 → fail → low
-  //   低性能端末 + low あり:  low → fail（KTX2 は最初から試さない）
-  //   低性能端末 + low なし:  KTX2 → fail（main にフォールバック）
-  // KTX2 以外（PNG 等）ならそのまま loadBitmap。
   function loadSpriteSource(url, sheetKey) {
     if (!isKtx2Url(url)) {
       return loadBitmap(url).then(function (bmp) {
@@ -758,7 +767,7 @@
         label: 'KTX2',
         loader: function () {
           return loadKtx2BaseTexture(url).then(function (bt) {
-            return { type: 'baseTexture', data: bt };
+            return { type: 'baseTexture', data: bt, role: 'main' };
           });
         }
       });
@@ -767,11 +776,12 @@
     }
 
     candidates.forEach(function (c, i) {
+      var role = c.role;
       chain.push({
-        label: (LOW_END_DEVICE ? 'low優先候補' : 'fallback候補') + (i + 1),
+        label: (role === 'low' ? 'fallback_low' : 'fallback_fail') + '#' + (i + 1),
         loader: function () {
-          return loadBitmap(c).then(function (bmp) {
-            return { type: 'bitmap', data: bmp, url: c };
+          return loadBitmap(c.url).then(function (bmp) {
+            return { type: 'bitmap', data: bmp, url: c.url, role: role };
           });
         }
       });
@@ -788,7 +798,8 @@
         var entry = chain[idx++];
         entry.loader().then(function (src) {
           if (entry.label !== 'KTX2') {
-            console.log('[xmiIOL avatar] ' + entry.label + ' で成功: ' + (src.url || url));
+            console.log('[xmiIOL avatar] ' + entry.label + ' で成功: ' + (src.url || url) +
+              ' (role=' + src.role + ')');
           }
           resolve(src);
         }).catch(function (err) {
@@ -1149,12 +1160,15 @@
     node.__ownTextures = ownTextures;
     node.__amiyaFrame = 0;
     applyOffset(node, name);
-    applyScale(node, SHEETS[name].scale || 1.0);
+
+    // fallback_low 経由なら Scale_Low、それ以外は通常 Scale
+    var effectiveScale = getEffectiveScale(SHEETS[name], sources[name]);
+    applyScale(node, effectiveScale);
 
     if (!st) {
       st = {
         node: node, textures: ownTextures, frames: frames,
-        frameIndex: 0, scale: SHEETS[name].scale || 1.0,
+        frameIndex: 0, scale: effectiveScale,
         tileW: tileW, tileH: tileH
       };
     } else {
@@ -1162,7 +1176,7 @@
       st.textures = ownTextures;
       st.frames = frames;
       st.frameIndex = 0;
-      st.scale = SHEETS[name].scale || 1.0;
+      st.scale = effectiveScale;
       st.tileW = tileW;
       st.tileH = tileH;
     }
@@ -1175,7 +1189,7 @@
         st.idleFrames = idleFrames;
         st.idleTileW = idleBuilt.tileW;
         st.idleTileH = idleBuilt.tileH;
-        st.idleScale = DIE_IDLE.scale || 1.0;
+        st.idleScale = getEffectiveScale(DIE_IDLE, sources.dieIdle);
         st.dieStage = 'die';
       }
     }
@@ -1227,11 +1241,13 @@
       node.__ownTextures = ownTextures;
       node.__amiyaFrame = 0;
       applyOffset(node, name);
-      applyScale(node, SHEETS[name].scale || 1.0);
+
+      var effectiveScale = getEffectiveScale(SHEETS[name], sources[name]);
+      applyScale(node, effectiveScale);
 
       var st = {
         node: node, textures: ownTextures, frames: frames,
-        frameIndex: 0, scale: SHEETS[name].scale || 1.0,
+        frameIndex: 0, scale: effectiveScale,
         tileW: tileW, tileH: tileH
       };
 
@@ -1244,7 +1260,7 @@
           st.idleFrames = idleFrames;
           st.idleTileW = idleBuilt.tileW;
           st.idleTileH = idleBuilt.tileH;
-          st.idleScale = DIE_IDLE.scale || 1.0;
+          st.idleScale = getEffectiveScale(DIE_IDLE, sources.dieIdle);
           st.dieStage = 'die';
         }
       }
@@ -1301,8 +1317,6 @@
       } catch (e) { console.error('reinject error: ' + e.message); }
 
       // ===== die / die_idle の遅延ロード =====
-      // 死亡状態（deathMiddleLayer.visible === true）を検知したら、
-      // まだ sources に無い deathMiddleLayer / dieIdle を遅延ロードする。
       try {
         var stD = injectState && injectState.nodes && injectState.nodes.deathMiddleLayer;
         var stNodeD = stD && stD.node;
@@ -1535,8 +1549,10 @@
         file: profile.idle,
         frames: parseIntOrCap(profile.idle_frame, 45, MAX_FRAMES),
         scale: parseFloatOr(profile.idle_Scale, 1.0),
+        scaleLow: parseFloatOr(profile.idle_Scale_Low, 0),
         fallbacks: collectFallbacks('idle')
       };
+      if (SHEETS.bodyIdle.scaleLow <= 0) delete SHEETS.bodyIdle.scaleLow;
       fileMap.bodyIdle = resolveUrl(profile.idle);
       SHEET_OFFSETS.bodyIdle = {
         x: parseOffsetVal(profile.idle_offset_x),
@@ -1548,8 +1564,10 @@
         file: profile.walk,
         frames: parseIntOrCap(profile.walk_frame, 45, MAX_FRAMES),
         scale: parseFloatOr(profile.walk_Scale, 1.0),
+        scaleLow: parseFloatOr(profile.walk_Scale_Low, 0),
         fallbacks: collectFallbacks('walk')
       };
+      if (SHEETS.bodyRunning.scaleLow <= 0) delete SHEETS.bodyRunning.scaleLow;
       fileMap.bodyRunning = resolveUrl(profile.walk);
       SHEET_OFFSETS.bodyRunning = {
         x: parseOffsetVal(profile.walk_offset_x),
@@ -1561,8 +1579,10 @@
         file: profile.die,
         frames: parseIntOrCap(profile.die_frame, 50, MAX_FRAMES),
         scale: parseFloatOr(profile.die_Scale, 1.0),
+        scaleLow: parseFloatOr(profile.die_Scale_Low, 0),
         fallbacks: collectFallbacks('die')
       };
+      if (SHEETS.deathMiddleLayer.scaleLow <= 0) delete SHEETS.deathMiddleLayer.scaleLow;
       fileMap.deathMiddleLayer = resolveUrl(profile.die);
       SHEET_OFFSETS.deathMiddleLayer = {
         x: parseOffsetVal(profile.die_offset_x),
@@ -1574,8 +1594,10 @@
         file: profile.die_idle,
         frames: parseIntOrCap(profile.die_idle_frame, 30, MAX_FRAMES),
         scale: parseFloatOr(profile.die_idle_Scale, 1.0),
+        scaleLow: parseFloatOr(profile.die_idle_Scale_Low, 0),
         fallbacks: collectFallbacks('die_idle')
       };
+      if (DIE_IDLE.scaleLow <= 0) delete DIE_IDLE.scaleLow;
       fileMap.dieIdle = resolveUrl(profile.die_idle);
       SHEET_OFFSETS.dieIdle = {
         x: parseOffsetVal(profile.die_idle_offset_x),
@@ -1608,18 +1630,16 @@
       return k === 'deathMiddleLayer' || k === 'dieIdle';
     });
 
-    // warmup 対象の URL 一覧（端末性能で優先順位を反映したフォールバック候補も含む）
     var warmupUrls = [];
     warmupKeys.forEach(function (k) {
       var url = fileMap[k];
       if (!url) return;
-      // 低性能端末 + fallback_low ありなら KTX2 を温めない
       var skipKtx2 = LOW_END_DEVICE &&
         SHEETS[k] && Array.isArray(SHEETS[k].fallbacks) &&
         SHEETS[k].fallbacks.length >= 2 && !!SHEETS[k].fallbacks[1];
       if (!skipKtx2) warmupUrls.push(url);
       if (isKtx2Url(url)) {
-        buildFallbackCandidates(url, k).forEach(function (c) { warmupUrls.push(c); });
+        buildFallbackCandidates(url, k).forEach(function (c) { warmupUrls.push(c.url); });
       }
     });
 
@@ -1677,7 +1697,9 @@
     lateLoadPromise = Promise.all(Object.keys(fileMap).map(function (k) {
       return loadSpriteSource(fileMap[k], k).then(function (src) {
         sources[k] = src;
-        console.log('[xmiIOL avatar] 遅延ロード成功: ' + k + (src.url ? ' (' + src.url + ')' : ''));
+        console.log('[xmiIOL avatar] 遅延ロード成功: ' + k +
+          (src.url ? ' (' + src.url + ')' : '') +
+          ' (role=' + (src.role || 'main') + ')');
       }).catch(function (e) {
         console.warn('[xmiIOL avatar] 遅延ロード失敗: ' + k + ' / ' + (e && e.message ? e.message : e));
       });

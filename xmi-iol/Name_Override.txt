@@ -10,7 +10,7 @@
   // ==========================================
   // 設定エリア
   // ==========================================
-  var DISPLAY_NAME = 'www★';          // 表示名の標準値（オーバーレイで変更可能）
+  var DISPLAY_NAME = 'DISPLAY_NAME';  // 表示名のデフォルト（この文字列が基準）
   var UPDATE_INTERVAL_MS = 16;        // 実行間隔
   var ORIGINAL_NAME = '';             // WSから自動取得
 
@@ -18,6 +18,7 @@
   var intervalId = null;
   var isInitialized = false;
   var wsHandler = null;
+  var wsRetryTimer = null;
 
   // ==========================================
   // フォント
@@ -36,19 +37,25 @@
   ensureFontLink();
 
   // ==========================================
-  // 表示名の永続化（未保存なら標準値 DISPLAY_NAME を使う）
+  // 表示名の永続化
+  // デフォルトは常に DISPLAY_NAME（'DISPLAY_NAME'）。
+  // localStorage は「オーバーレイで変更した値」のみ保持する。
   // ==========================================
   function loadDisplayName() {
     try {
       var v = localStorage.getItem(STORAGE_KEY);
       if (typeof v === 'string' && v.length > 0) return v;
     } catch (e) {}
-    return DISPLAY_NAME;
+    return DISPLAY_NAME; // 未保存ならデフォルト 'DISPLAY_NAME'
   }
 
   function saveDisplayName() {
     try {
-      localStorage.setItem(STORAGE_KEY, DISPLAY_NAME);
+      if (DISPLAY_NAME === 'DISPLAY_NAME') {
+        localStorage.removeItem(STORAGE_KEY);
+      } else {
+        localStorage.setItem(STORAGE_KEY, DISPLAY_NAME);
+      }
     } catch (e) {}
   }
 
@@ -56,33 +63,48 @@
 
   // ==========================================
   // WebSocket から playerName を取得
+  // 実データ: [{ channel:'/service/player', data:{ id:14, content:'{"playerName":"ww",...}' } }]
   // ==========================================
-  function extractPlayerName(ws, data) {
+  function extractPlayerName(type, ws, data) {
+    if (type !== 'message') return null;
+    if (typeof data !== 'string') return null;
+
+    var list;
     try {
-      if (typeof data !== 'string') return null;
-      var msg = JSON.parse(data);
-      if (!msg) return null;
+      list = JSON.parse(data);
+    } catch (e) {
+      return null;
+    }
+    if (!Array.isArray(list)) list = [list];
 
-      // Data ID 14 / Channel: /service/player のメッセージを対象
-      var id = msg.id !== undefined ? msg.id : (msg.dataId !== undefined ? msg.dataId : msg.data_id);
-      var channel = msg.channel || msg.ch || '';
-      if (Number(id) !== 14) return null;
-      if (channel && String(channel).indexOf('/service/player') === -1) return null;
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i];
+      if (!m || typeof m !== 'object') continue;
+      if (String(m.channel || '') !== '/service/player') continue;
 
-      var payload = msg.data || msg.payload || msg.body || msg;
-      if (payload && typeof payload === 'object') {
-        if (typeof payload.playerName === 'string' && payload.playerName) return payload.playerName;
-        if (typeof payload.player_name === 'string' && payload.player_name) return payload.player_name;
-        if (typeof payload.name === 'string' && payload.name) return payload.name;
+      var d = m.data;
+      if (!d || typeof d !== 'object') continue;
+      if (Number(d.id) !== 14) continue;
+
+      var content = d.content;
+      if (typeof content === 'string') {
+        try {
+          var parsed = JSON.parse(content);
+          if (parsed && typeof parsed.playerName === 'string' && parsed.playerName) {
+            return parsed.playerName;
+          }
+        } catch (e) {}
       }
-      if (typeof msg.playerName === 'string' && msg.playerName) return msg.playerName;
-    } catch (e) {}
+      if (content && typeof content === 'object' &&
+          typeof content.playerName === 'string' && content.playerName) {
+        return content.playerName;
+      }
+    }
     return null;
   }
 
   function onWsMessage(type, ws, data) {
-    if (type !== 'message') return;
-    var name = extractPlayerName(ws, data);
+    var name = extractPlayerName(type, ws, data);
     if (!name) return;
     if (name === ORIGINAL_NAME) return;
     ORIGINAL_NAME = name;
@@ -91,19 +113,30 @@
   }
 
   function registerWsHandler() {
-    if (wsHandler) return;
+    if (wsHandler) return true;
+    var hub = null;
     if (window.__xmiIOL_WS && typeof window.__xmiIOL_WS.add === 'function') {
-      wsHandler = onWsMessage;
-      window.__xmiIOL_WS.add(wsHandler);
+      hub = window.__xmiIOL_WS;
     } else if (window.xmiIOL && window.xmiIOL.ws && typeof window.xmiIOL.ws.add === 'function') {
-      wsHandler = onWsMessage;
-      window.xmiIOL.ws.add(wsHandler);
-    } else {
-      console.warn('[NameOverride] WS hook not found');
+      hub = window.xmiIOL.ws;
     }
+    if (!hub) {
+      console.warn('[NameOverride] WS hook not found, retrying...');
+      if (!wsRetryTimer) {
+        wsRetryTimer = setTimeout(function () {
+          wsRetryTimer = null;
+          registerWsHandler();
+        }, 500);
+      }
+      return false;
+    }
+    wsHandler = onWsMessage;
+    hub.add(wsHandler);
+    return true;
   }
 
   function unregisterWsHandler() {
+    if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
     if (!wsHandler) return;
     try {
       if (window.__xmiIOL_WS && typeof window.__xmiIOL_WS.remove === 'function') {
@@ -122,7 +155,6 @@
     if (!ORIGINAL_NAME || !DISPLAY_NAME) return;
     if (ORIGINAL_NAME === DISPLAY_NAME) return;
 
-    // --- 1. DOM のニックネーム同期 ---
     try {
       var domNick = document.querySelector('[data-functional-selector="nickname"]');
       if (domNick) {
@@ -137,7 +169,6 @@
       console.warn('[NameOverride] DOM update failed:', e);
     }
 
-    // --- 2. PIXI ステージ上のテキストノード書き換え ---
     var app = window.__PIXI_APP__;
     if (!app || !app.stage) return;
 
@@ -183,7 +214,18 @@
   // UI 構築（アイランド式・ガラスモーフィズム）
   // ==========================================
   var panel = window.xmiIOL.addTab('name-override', 'Name Override');
-  panel.style.cssText = 'display:flex;flex-direction:column;gap:8px;padding:8px;box-sizing:border-box;font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:12px;color:#1e293b;';
+  panel.style.cssText = [
+    'display:flex',
+    'flex-direction:column',
+    'gap:8px',
+    'padding:8px',
+    'box-sizing:border-box',
+    'font-family:"Zen Kurenaido",system-ui,sans-serif',
+    'font-size:12px',
+    'color:#1e293b',
+    'width:100%',
+    'min-width:0'
+  ].join(';');
 
   function makeIsland() {
     var d = document.createElement('div');
@@ -197,21 +239,30 @@
       'box-sizing:border-box',
       'display:flex',
       'flex-direction:column',
-      'gap:6px'
+      'gap:6px',
+      'min-width:0'
     ].join(';');
     return d;
   }
 
   function makeRow() {
     var d = document.createElement('div');
-    d.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;';
+    d.style.cssText = [
+      'display:flex',
+      'align-items:center',
+      'justify-content:space-between',
+      'gap:8px',
+      'min-height:22px',
+      'min-width:0',
+      'flex-wrap:wrap'
+    ].join(';');
     return d;
   }
 
   function makeLabel(text) {
     var s = document.createElement('span');
     s.textContent = text;
-    s.style.cssText = 'font-size:12px;color:#475569;letter-spacing:0.02em;';
+    s.style.cssText = 'font-size:12px;color:#475569;letter-spacing:0.02em;flex:0 0 auto;';
     return s;
   }
 
@@ -221,11 +272,11 @@
     inp.value = value || '';
     inp.placeholder = placeholder || '';
     inp.style.cssText = [
-      'flex:1',
-      'min-width:80px',
-      'min-height:28px',
+      'flex:1 1 120px',
+      'min-width:0',
+      'height:28px',
       'box-sizing:border-box',
-      'padding:4px 6px',
+      'padding:0 6px',
       'border-radius:4px',
       'border:1px solid rgba(30,41,59,0.16)',
       'background:rgba(255,255,255,0.55)',
@@ -236,6 +287,12 @@
       'font-family:"Zen Kurenaido",system-ui,sans-serif',
       'outline:none'
     ].join(';');
+    inp.addEventListener('focus', function () {
+      inp.style.boxShadow = '0 0 0 1px #0369a1';
+    });
+    inp.addEventListener('blur', function () {
+      inp.style.boxShadow = '';
+    });
     return inp;
   }
 
@@ -246,8 +303,9 @@
     if (primary) {
       b.style.cssText = [
         'width:100%',
-        'min-height:32px',
-        'padding:8px 14px',
+        'height:32px',
+        'padding:0 14px',
+        'box-sizing:border-box',
         'border:1px solid rgba(30,41,59,0.16)',
         'border-radius:4px',
         'background:rgba(255,255,255,0.55)',
@@ -259,13 +317,15 @@
         'font-size:13px',
         'cursor:pointer',
         'transition:background .2s, transform .1s',
-        'outline:none'
+        'outline:none',
+        'flex:0 0 auto'
       ].join(';');
     } else {
       b.style.cssText = [
         'flex:0 0 auto',
-        'min-height:28px',
-        'padding:5px 12px',
+        'height:28px',
+        'padding:0 12px',
+        'box-sizing:border-box',
         'border:1px solid rgba(30,41,59,0.16)',
         'border-radius:4px',
         'background:rgba(255,255,255,0.55)',
@@ -285,6 +345,7 @@
     });
     b.addEventListener('mouseleave', function () {
       b.style.background = 'rgba(255,255,255,0.55)';
+      b.style.transform = '';
     });
     b.addEventListener('mousedown', function () {
       b.style.transform = primary ? 'scale(0.98)' : 'scale(0.97)';
@@ -292,8 +353,11 @@
     b.addEventListener('mouseup', function () {
       b.style.transform = '';
     });
-    b.addEventListener('mouseleave', function () {
-      b.style.transform = '';
+    b.addEventListener('focus', function () {
+      b.style.boxShadow = '0 0 0 1px #0369a1';
+    });
+    b.addEventListener('blur', function () {
+      b.style.boxShadow = '';
     });
     return b;
   }
@@ -301,7 +365,7 @@
   function makeStatus(text) {
     var s = document.createElement('div');
     s.textContent = text;
-    s.style.cssText = 'font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;';
+    s.style.cssText = 'font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;flex:0 0 auto;';
     return s;
   }
 
@@ -328,10 +392,18 @@
   var btnApply = makeButton('適用', true);
   islandControl.appendChild(btnApply);
 
-  var rowBtns = makeRow();
-  rowBtns.style.justifyContent = 'flex-start';
+  // 均等固定幅のボタン行（可変しない）
+  var rowBtns = document.createElement('div');
+  rowBtns.style.cssText = [
+    'display:grid',
+    'grid-template-columns:1fr 1fr',
+    'gap:8px',
+    'min-width:0'
+  ].join(';');
   var btnStart = makeButton('開始');
   var btnStop = makeButton('停止');
+  btnStart.style.width = '100%';
+  btnStop.style.width = '100%';
   rowBtns.appendChild(btnStart);
   rowBtns.appendChild(btnStop);
   islandControl.appendChild(rowBtns);
@@ -358,7 +430,8 @@
     'white-space:pre-wrap',
     'word-break:break-word',
     'max-height:80px',
-    'overflow-y:auto'
+    'overflow-y:auto',
+    'min-width:0'
   ].join(';');
   islandInfo.appendChild(infoCard);
 

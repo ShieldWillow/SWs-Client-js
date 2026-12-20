@@ -26,12 +26,35 @@
 
   var S=window.__xmiIOLRRState||{};
   window.__xmiIOLRRState=S;
+
+  /* ===== 前インスタンスの防御的解放（多重注入対策） ===== */
+  var INST={};
+  try{
+    if(S.autoAnswerTimer)clearTimeout(S.autoAnswerTimer);
+    if(S.autoChargeTimer)clearInterval(S.autoChargeTimer);
+    if(S.autoChargeScanTimer)clearTimeout(S.autoChargeScanTimer);
+    if(S.autoChargePressTimer)clearTimeout(S.autoChargePressTimer);
+    if(S.autoChargeObserver)S.autoChargeObserver.disconnect();
+    try{ if(typeof S.chargeRelease==='function')S.chargeRelease(); }catch(_){}
+    if(S.toastTimers){
+      S.toastTimers.forEach(function(x){
+        clearTimeout(x.id);
+        if(x.el&&x.el.parentNode)x.el.parentNode.removeChild(x.el);
+      });
+    }
+  }catch(_){}
+  S.inst=INST; /* 旧インスタンスのコールバックを無効化するトークン */
+
   S.on=true;S.ws=null;S.cid=null;S.gid=null;S.nid=0;
   S.blocks=[];S.currentIndex=-1;S.phase=null;
   S.wsQuestions={};S.wsLastIndex=null;
   S.autoAnswerOn=false;S.autoAnswerTimer=null;S.autoAnswerLastKey=null;
-  S.autoChargeOn=false;S.autoChargeObserver=null;S.autoChargeTimer=null;
+  S.autoChargeOn=false;S.autoChargeTimer=null;S.autoChargeObserver=null;
+  S.autoChargeScanTimer=null;S.autoChargePressTimer=null;
+  S.chargeBusy=false;S.chargeTarget=null;S.chargeRelease=null;S.lastChargeAt=0;
+  S.chargePressEnabled=true;
   S.chargedEls=new WeakSet();
+  S.toastTimers=[];
 
   if(!document.getElementById('xmiIOLFont')){
     var lk=document.createElement('link');
@@ -55,9 +78,14 @@
     var fg=COL.text, bc=COL.glassBorder;
     if(c==='ok'){fg=COL.ok;bc=COL.ok;}
     else if(c==='fail'){fg=COL.danger;bc=COL.danger;}
-    t.style.cssText='position:fixed;right:16px;bottom:16px;z-index:2147483647;background:'+COL.glassBg+';border:1px solid '+bc+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+fg+';padding:10px 16px;border-radius:'+COL.radius+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:13px;font-weight:bold;line-height:1.5;max-width:360px;box-shadow:0 4px 16px rgba(0,0,0,.25);';
+    t.style.cssText='position:fixed;right:16px;bottom:16px;z-index:2147483647;background:'+COL.glassBg+';border:1px solid '+bc+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+fg+';padding:10px 16px;border-radius:'+COL.radius+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:13px;font-weight:bold;line-height:1.5;max-width:360px;box-shadow:0 4px 16px rgba(0,0,0,.25);pointer-events:none;opacity:0;transition:opacity .3s;';
     document.body.appendChild(t);
-    setTimeout(function(){t.remove();},2000);
+    requestAnimationFrame(function(){requestAnimationFrame(function(){t.style.opacity='1';});});
+    var id=setTimeout(function(){
+      if(t.parentNode)t.parentNode.removeChild(t);
+      S.toastTimers=S.toastTimers.filter(function(x){return x.id!==id;});
+    },2000);
+    S.toastTimers.push({id:id,el:t});
   }
 
   var $=function(s){return document.querySelector(s);};
@@ -198,6 +226,8 @@
     if(initKeys.join('')===targetKeys.join('')){cb(true);return;}
     var maxSteps=n*8+20,stepCount=0,noChange=0,lastSig=initKeys.join('');
     function tick(){
+      if(S.inst!==INST){cb(false,'stale');return;}
+      if(!S.autoAnswerOn){cb(false,'stopped');return;}
       if(stepCount++>=maxSteps){cb(false,'too-many-steps');return;}
       if(detect()!=='jumble'){cb(false,'type-changed');return;}
       var curCards=getVisualCards();
@@ -265,7 +295,8 @@
       return;
     }
 
-    var blocks=findGameBlocks(content);
+    /* gameBlocks を含まないメッセージでは深さ6の全探索を行わない */
+    var blocks = d.content.indexOf('gameBlocks')!==-1 ? findGameBlocks(content) : null;
     if(blocks){
       S.blocks=blocks.map(function(b,i){
         return {
@@ -307,12 +338,19 @@
       }
     }catch(e){LOG('ex error:', e.message);}
   }
-  window.kahoot={state:S};
+  window.__xmiIOLRRKahoot={state:S}; /* 規約9: __xmiIOL プレフィックス */
 
+  /* ===== WS ハブ登録（自前 prototype 書き換えはしない） ===== */
   var hub = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
   var wsHandler = null;
   if(hub && typeof hub.add==='function'){
+    /* 多重注入時に旧ハンドラが残らないよう先に解除 */
+    if(typeof hub.remove==='function' && window.__xmiIOLRRWsHandler){
+      try{ hub.remove(window.__xmiIOLRRWsHandler); }catch(_){}
+      window.__xmiIOLRRWsHandler=null;
+    }
     wsHandler = function(type, ws, data){
+      if(S.inst!==INST) return;
       if((type==='send'||type==='message') && typeof data==='string'){
         ex(data, ws);
       }
@@ -324,6 +362,7 @@
     console.warn('[RR ToolBox] __xmiIOL_WS not available');
   }
 
+  /* ===== UI ===== */
   var panel=window.xmiIOL.addTab('kho','RR ToolBox');
   panel.innerHTML='';
   panel.style.cssText='font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text+';padding:0;';
@@ -445,7 +484,8 @@
     var mn=parseFloat(inpMin.value); if(isNaN(mn)||mn<0) mn=0;
     var mx=parseFloat(inpMax.value); if(isNaN(mx)||mx<0) mx=0;
     if(mx<mn){var t=mn;mn=mx;mx=t;}
-    return Math.floor((Math.random()*(mx-mn)+mn)*1000);
+    /* 0秒指定時のタイトな再帰ループ防止（内部下限100ms） */
+    return Math.max(100, Math.floor((Math.random()*(mx-mn)+mn)*1000));
   }
 
   function getCurrentCorrectTexts(){
@@ -507,6 +547,7 @@
       if(clicked){
         if(domType==='multi_select'){
           setTimeout(function(){
+            if(!S.autoAnswerOn||S.inst!==INST) return;
             var b=$('[data-functional-selector="multi-select-submit-button"]');
             if(b){reactClick(b);LOG('  multi-select submit');}
           },300);
@@ -523,11 +564,12 @@
       performReorder(targetTexts,function(ok,reason){
         if(ok){
           setTimeout(function(){
+            if(!S.autoAnswerOn||S.inst!==INST) return;
             var b=$('[data-functional-selector="jumble-submit-button"]');
             if(b){reactClick(b);toast('並べ替え送信','ok');LOG('  jumble submitted');}
           },250);
         } else {
-          toast('並べ替え失敗: '+reason,'fail');
+          if(reason!=='stopped'&&reason!=='stale') toast('並べ替え失敗: '+reason,'fail');
           LOG('  jumble fail:', reason);
           S.autoAnswerLastKey=null;
         }
@@ -548,6 +590,7 @@
       S.autoAnswerLastKey=key;
       LOG('  slider set', v);
       setTimeout(function(){
+        if(!S.autoAnswerOn||S.inst!==INST) return;
         var b=$('[data-functional-selector="slider-submit"]');
         if(b){reactClick(b);toast('スライダー送信: '+v,'ok');LOG('  slider submitted', v);}
       },300);
@@ -561,6 +604,7 @@
       S.autoAnswerLastKey=key;
       LOG('  open_ended set', txt);
       setTimeout(function(){
+        if(!S.autoAnswerOn||S.inst!==INST) return;
         var b=$('[data-functional-selector="text-answer-submit"]');
         if(b){reactClick(b);toast('テキスト送信: '+txt,'ok');LOG('  open_ended submitted');}
       },250);
@@ -570,17 +614,17 @@
   }
 
   function scheduleAutoAnswer(){
-    if(!S.autoAnswerOn) return;
+    if(!S.autoAnswerOn||S.inst!==INST) return;
     if(S.autoAnswerTimer){clearTimeout(S.autoAnswerTimer);S.autoAnswerTimer=null;}
     S.autoAnswerTimer=setTimeout(function(){
       S.autoAnswerTimer=null;
-      if(!S.autoAnswerOn) return;
+      if(!S.autoAnswerOn||S.inst!==INST) return;
       try{autoAnswerOnce();}catch(e){LOG('autoAnswerOnce error:', e.message);}
       scheduleAutoAnswer();
     }, getAnswerDelayMs());
   }
 
-  /* ---- Island 3: Auto Charge（action-button 長押し） ---- */
+  /* ---- Island 3: Auto Charge（スコープ限定Observer＋検出時のみインタラクト） ---- */
   var isChg=makeIsland();
   var rChg=makeRow();
   rChg.appendChild(makeLabel('Auto Charge'));
@@ -592,64 +636,187 @@
   rChg.appendChild(swChg);
   isChg.appendChild(rChg);
 
+  var rPress=makeRow();
+  rPress.appendChild(makeLabel('長押し実行'));
+  var swPress=makeSwitch(true,function(on){
+    S.chargePressEnabled=on;
+    if(!on)releaseCharge(); /* 押下中なら即解放 */
+    refreshChargeInfo();
+  });
+  rPress.appendChild(swPress);
+  isChg.appendChild(rPress);
+
   var chargeInfo=document.createElement('div');
   chargeInfo.style.cssText='font-size:11px;color:'+COL.label+';';
   chargeInfo.textContent='action-button 検出: -';
   isChg.appendChild(chargeInfo);
   root.appendChild(isChg);
 
-  function longPress(el, ms){
+  var lastChargeCount=-1;
+  function refreshChargeInfo(){
+    chargeInfo.textContent='action-button 検出: '+(lastChargeCount<0?'-':String(lastChargeCount))+(S.chargePressEnabled?'':'（検出のみ）');
+  }
+  function setChargeCount(n){
+    if(n===lastChargeCount)return; /* 変化時のみDOM書込み */
+    lastChargeCount=n;
+    refreshChargeInfo();
+  }
+
+  /* 押下/解放ハンドラを React props から探す（reactClick と同系統の手法） */
+  function findPressHandlers(el){
+    var cur=el;
+    while(cur){
+      var keys=Object.keys(cur),p=null;
+      for(var i=0;i<keys.length;i++){
+        if(keys[i].indexOf('__reactProps$')===0){p=cur[keys[i]];break;}
+      }
+      if(p){
+        var down=p.onPointerDown||p.onMouseDown||p.onTouchStart;
+        if(typeof down==='function'){
+          var up=p.onPointerUp||p.onMouseUp||p.onTouchEnd;
+          return {down:down,up:(typeof up==='function'?up:null)};
+        }
+      }
+      cur=cur.parentElement;
+    }
+    return null;
+  }
+  /* 合成ポインタでは setPointerCapture が例外になるため、押下中だけ無効化 */
+  function patchPointerCapture(el){
+    var saved={};
+    ['setPointerCapture','releasePointerCapture'].forEach(function(m){
+      if(typeof el[m]==='function'){saved[m]=el[m];el[m]=function(){};}
+    });
+    return function(){Object.keys(saved).forEach(function(m){el[m]=saved[m];});};
+  }
+  function pressEvent(el,down){
+    return {
+      isTrusted:true,pointerId:1,pointerType:'mouse',isPrimary:true,
+      button:0,buttons:down?1:0,clientX:0,clientY:0,
+      target:el,currentTarget:el,nativeEvent:{target:el},
+      preventDefault:function(){},stopPropagation:function(){},persist:function(){}
+    };
+  }
+  function releaseCharge(){
+    if(S.autoChargePressTimer){clearTimeout(S.autoChargePressTimer);S.autoChargePressTimer=null;}
+    var rel=S.chargeRelease;S.chargeRelease=null;
+    S.chargeBusy=false;S.chargeTarget=null;
+    if(rel)rel();
+  }
+  function longPress(el,ms){
+    if(S.chargeBusy)return; /* 多重押下禁止 */
+    S.chargeBusy=true;S.chargeTarget=el;S.lastChargeAt=Date.now();
+    var h=findPressHandlers(el);
+    var unpatch=patchPointerCapture(el);
+    var done=false;
+    S.chargeRelease=function(){
+      if(done)return;done=true;
+      try{
+        if(h&&h.up){h.up(pressEvent(el,false));}
+        else{
+          /* props に解放が無い場合は document までバブリングさせて確実に届ける */
+          var targets=el.isConnected?[el,document]:[document];
+          targets.forEach(function(t){
+            try{t.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,view:window,pointerId:1,pointerType:'mouse',isPrimary:true,button:0,buttons:0}));}catch(_){}
+            try{t.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,view:window,button:0,buttons:0}));}catch(_){}
+          });
+        }
+      }catch(e){LOG('release error:',e.message);}
+      unpatch();
+      LOG('longPress end');
+    };
     try{
-      LOG('longPress on', el);
-      el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,view:window}));
-      el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,view:window,pointerType:'mouse',button:0}));
-      setTimeout(function(){
-        try{
-          el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,view:window}));
-          el.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,view:window,pointerType:'mouse',button:0}));
-          LOG('longPress end');
-        }catch(_){}
-      }, ms);
-    }catch(e){LOG('longPress error:', e.message);}
+      LOG('longPress on',el,'props='+(h?'yes':'no'));
+      if(h){h.down(pressEvent(el,true));}
+      else{
+        el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,view:window,pointerId:1,pointerType:'mouse',isPrimary:true,button:0,buttons:1}));
+        el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,view:window,button:0,buttons:1}));
+      }
+    }catch(e){LOG('press down error:',e.message);}
+    S.autoChargePressTimer=setTimeout(releaseCharge,ms);
   }
 
   function scanActionButtons(){
-    if(!S.autoChargeOn) return;
+    if(!S.autoChargeOn||S.inst!==INST)return;
     var btns=$$('[data-functional-selector="action-button"]');
-    chargeInfo.textContent='action-button 検出: '+btns.length;
+    setChargeCount(btns.length);
+    if(!S.chargePressEnabled||S.chargeBusy)return;
+    if(Date.now()-S.lastChargeAt<1200)return; /* 再マウント連打対策 */
     for(var i=0;i<btns.length;i++){
       var el=btns[i];
-      if(S.chargedEls.has(el)) continue;
+      if(S.chargedEls.has(el))continue;
       S.chargedEls.add(el);
-      LOG('action-button detected -> longPress');
-      longPress(el, 400);
+      longPress(el,400);
+      break; /* 1スキャン1件のみ */
     }
   }
 
+  /* 150msデバウンスで変異連発を1回のスキャンに合体 */
+  function scheduleChargeScan(){
+    if(S.autoChargeScanTimer)return;
+    S.autoChargeScanTimer=setTimeout(function(){
+      S.autoChargeScanTimer=null;
+      scanActionButtons();
+    },150);
+  }
+  function onChargeMutations(muts){
+    if(!S.autoChargeOn||S.inst!==INST)return;
+    for(var i=0;i<muts.length;i++){
+      var m=muts[i];
+      if(root.contains(m.target))continue; /* 自UI由来は除外（フィードバック遮断） */
+      var added=m.addedNodes;
+      for(var j=0;j<added.length;j++){
+        var n=added[j];
+        if(n.nodeType!==1)continue;
+        /* 追加された部分木だけを検査。全DOMスキャンはしない */
+        if((n.matches&&n.matches('[data-functional-selector="action-button"]'))||
+           (n.querySelector&&n.querySelector('[data-functional-selector="action-button"]'))){
+          scheduleChargeScan();
+          return;
+        }
+      }
+    }
+  }
   function startAutoCharge(){
-    if(S.autoChargeObserver) return;
-    LOG('startAutoCharge');
+    if(S.autoChargeObserver||S.autoChargeTimer)return;
+    LOG('startAutoCharge (scoped observer)');
     scanActionButtons();
-    S.autoChargeObserver=new MutationObserver(function(){scanActionButtons();});
+    S.autoChargeObserver=new MutationObserver(onChargeMutations);
     S.autoChargeObserver.observe(document.body,{childList:true,subtree:true});
-    S.autoChargeTimer=setInterval(scanActionButtons, 500);
+    /* 保険: 属性変化でボタンが可視化されるケースの取りこぼし防止（毎秒0.5回・軽量） */
+    S.autoChargeTimer=setInterval(scanActionButtons,2000);
   }
   function stopAutoCharge(){
     LOG('stopAutoCharge');
     if(S.autoChargeObserver){S.autoChargeObserver.disconnect();S.autoChargeObserver=null;}
     if(S.autoChargeTimer){clearInterval(S.autoChargeTimer);S.autoChargeTimer=null;}
+    if(S.autoChargeScanTimer){clearTimeout(S.autoChargeScanTimer);S.autoChargeScanTimer=null;}
+    releaseCharge();
+    lastChargeCount=-1;
+    chargeInfo.textContent='action-button 検出: -';
   }
 
+  /* ===== クリーンアップ（規約9） ===== */
   window.__xmiIOLRRUI=root;
   if(typeof window.xmiIOL.onCleanup==='function'){
     window.xmiIOL.onCleanup(function(){
+      if(S.inst!==INST)return; /* 旧インスタンスのコールバックは何もしない */
       LOG('cleanup');
       try{
         S.autoAnswerOn=false;
         if(S.autoAnswerTimer){clearTimeout(S.autoAnswerTimer);S.autoAnswerTimer=null;}
+        S.autoChargeOn=false;
         stopAutoCharge();
+        if(S.toastTimers){
+          S.toastTimers.forEach(function(x){
+            clearTimeout(x.id);
+            if(x.el&&x.el.parentNode)x.el.parentNode.removeChild(x.el);
+          });
+          S.toastTimers=[];
+        }
         if(window.__xmiIOLRRUI&&window.__xmiIOLRRUI.parentNode)window.__xmiIOLRRUI.parentNode.removeChild(window.__xmiIOLRRUI);
         window.__xmiIOLRRUI=null;
+        window.__xmiIOLRRKahoot=null;
       }catch(_){}
       var hub2 = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
       if(hub2 && typeof hub2.remove==='function' && window.__xmiIOLRRWsHandler){

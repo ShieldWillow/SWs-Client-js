@@ -15,7 +15,6 @@
 
   if(window.__xmiIOLAutoTimer)clearInterval(window.__xmiIOLAutoTimer);
   if(window.__xmiIOLInfoTimer)clearInterval(window.__xmiIOLInfoTimer);
-  if(window.__xmiIOLAvatarObserver)window.__xmiIOLAvatarObserver.disconnect();
 
   var COL = {
     text:        '#1e293b',
@@ -33,6 +32,8 @@
     islandBorder:'rgba(30,41,59,0.14)',
     radius:      '4px'
   };
+
+  var MODELS = ['qwen/qwen3.8-27b','openai/gpt-oss-20b','openai/gpt-oss-120b'];
 
   function detect(){
     if($('[data-functional-selector^="draggable-jumble-card-"]'))return'jumble';
@@ -199,7 +200,9 @@
     lastQ:null,pending:false,failed:{},failCount:{},
     lastQuizIdx:null,lastMultiPicks:null,lastOpenEndedText:null,
     lastSliderTarget:null,lastSliderActual:null,lastJumbleTarget:null,
-    lastExaQuery:null,lastExaContext:null
+    lastExaQuery:null,lastExaObjective:null,lastExaContext:null,
+    lastModel:null,lastToolCalled:false,lastSearchOk:false,
+    lastResponseType:null,lastTypeInferred:null,lastErrorMsg:null
   });
 
   var root=document.createElement('div');
@@ -348,27 +351,6 @@
   renderAns('待機中','AI回答: (待機中)');
   root.appendChild(isStatus);
 
-  // アイランド: アバター
-  var isAvatar=island();
-  var rAv=rowLabel('アバター画像');
-  isAvatar.appendChild(rAv);
-
-  var avatarRow=document.createElement('div');
-  avatarRow.style.cssText='display:flex;gap:6px;align-items:center;flex-wrap:wrap;';
-  const avatarInput=document.createElement('input');
-  avatarInput.type='text';avatarInput.placeholder='画像URL';
-  avatarInput.style.cssText='flex:1;min-width:80px;box-sizing:border-box;padding:4px 6px;border-radius:'+COL.radius+';border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif;';
-  avatarRow.appendChild(avatarInput);
-  const avatarFile=document.createElement('input');
-  avatarFile.type='file';avatarFile.accept='image/*';avatarFile.style.cssText='display:none;';
-  avatarRow.appendChild(avatarFile);
-  const avatarFileBtn=mkBtn('選択');
-  const avatarApply=mkBtn('適用');
-  const avatarDefaultBtn=mkBtn('デフォルト');
-  avatarRow.appendChild(avatarFileBtn);avatarRow.appendChild(avatarApply);avatarRow.appendChild(avatarDefaultBtn);
-  isAvatar.appendChild(avatarRow);
-  root.appendChild(isAvatar);
-
   // アイランド: パラメータ
   var isInfo=island();
   var infoTitle=document.createElement('div');
@@ -381,42 +363,17 @@
   isInfo.appendChild(infoPanel);
   root.appendChild(isInfo);
 
-  function getAvatarContainers(){return Array.prototype.slice.call(document.querySelectorAll('[class*="avatar__AvatarContainer"]'))}
-  function removeReplacedAvatar(){getAvatarContainers().forEach(function(el){Array.prototype.slice.call(el.querySelectorAll('img[data-xmiiol-avatar="1"]')).forEach(function(n){n.remove()})})}
-  function applyAvatarTo(el,url){
-    var cur=el.querySelector('img[data-xmiiol-avatar="1"]');
-    if(cur){if(cur.getAttribute('src')===url)return;cur.remove()}
-    var img=document.createElement('img');
-    img.src=url;img.alt='avatar';img.setAttribute('data-xmiiol-avatar','1');
-    img.style.cssText='position:absolute;top:0;left:0;width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;aspect-ratio:1/1;display:block;pointer-events:none;z-index:2';
-    el.style.position='relative';el.style.overflow='hidden';el.appendChild(img);
-  }
-  function applyAvatar(url){
-    window.__xmiIOLAvatarUrl=url;
-    (function attempt(retry){
-      var els=getAvatarContainers();
-      if(!els.length){if(retry>0)setTimeout(function(){attempt(retry-1)},150);return}
-      els.forEach(function(el){applyAvatarTo(el,url)});
-    })(5);
-  }
-  function restoreDefault(){window.__xmiIOLAvatarUrl=null;removeReplacedAvatar()}
-  function ensureAvatar(){
-    if(!window.__xmiIOLAvatarUrl)return;
-    getAvatarContainers().forEach(function(el){
-      var cur=el.querySelector('img[data-xmiiol-avatar="1"]');
-      if(!cur||cur.getAttribute('src')!==window.__xmiIOLAvatarUrl)applyAvatarTo(el,window.__xmiIOLAvatarUrl);
-    });
-  }
-  function startObserver(){
-    if(window.__xmiIOLAvatarObserver)window.__xmiIOLAvatarObserver.disconnect();
-    window.__xmiIOLAvatarObserver=new MutationObserver(function(){if(window.__xmiIOLAvatarUrl)ensureAvatar()});
-    window.__xmiIOLAvatarObserver.observe(document.body,{childList:true,subtree:true});
-  }
-  avatarFile.addEventListener('change',function(){var f=avatarFile.files&&avatarFile.files[0];if(f){var fr=new FileReader();fr.onload=function(){if(fr.result)applyAvatar(fr.result)};fr.readAsDataURL(f)}try{avatarFile.value=''}catch(_){}});
-  avatarFileBtn.addEventListener('click',function(){try{avatarFile.value=''}catch(_){}avatarFile.click()});
-  avatarApply.addEventListener('click',function(){var url=avatarInput.value.trim();if(url)applyAvatar(url)});
-  avatarDefaultBtn.addEventListener('click',restoreDefault);
-  startObserver();
+  // アイランド: MCP/Exa確認用情報（最下部）
+  var isMcp=island();
+  var mcpTitle=document.createElement('div');
+  mcpTitle.textContent='MCP / Exa 確認用情報';
+  mcpTitle.style.cssText='font-size:11px;color:'+COL.label+';';
+  isMcp.appendChild(mcpTitle);
+  const mcpPanel=document.createElement('div');
+  mcpPanel.style.cssText='padding:6px 8px;border-radius:'+COL.radius+';border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:10px;line-height:1.45;color:'+COL.info+';white-space:pre-wrap;word-break:break-all;max-height:140px;overflow-y:auto;font-family:ui-monospace,Menlo,Consolas,monospace;';
+  mcpPanel.textContent='(待機中)';
+  isMcp.appendChild(mcpPanel);
+  root.appendChild(isMcp);
 
   function refreshInfoPanel(){
     var t=detect();var lines=[];
@@ -450,9 +407,24 @@
         if(inp2)lines.push('現在値: '+(inp2.value||'(空)'));
         if(aiState.lastOpenEndedText)lines.push('AI回答: '+aiState.lastOpenEndedText);
       }else{lines.push('['+t+']')}
-      if(aiState.lastExaQuery)lines.push('Exa検索: '+aiState.lastExaQuery);
     }catch(e){lines.push('(取得エラー: '+e.message+')')}
     infoPanel.textContent=lines.join('\n')||'(なし)';
+
+    // MCP/Exa確認用
+    var mcpLines=[];
+    mcpLines.push('Model: '+(aiState.lastModel||'(未選択)'));
+    mcpLines.push('ツール呼び出し: '+(aiState.lastToolCalled?'✓ 成功':'— / 未実行'));
+    mcpLines.push('検索状態: '+(aiState.lastSearchOk?'✓ 取得済み':'✗ 未取得/失敗'));
+    if(aiState.lastExaObjective)mcpLines.push('Exa objective: '+clipText(aiState.lastExaObjective,140));
+    if(aiState.lastExaQuery)mcpLines.push('Exa query: '+clipText(aiState.lastExaQuery,180));
+    if(aiState.lastExaContext)mcpLines.push('Exa context長: '+aiState.lastExaContext.length+' chars');
+    if(aiState.lastResponseType)mcpLines.push('応答TYPE: '+aiState.lastResponseType);
+    if(aiState.lastTypeInferred)mcpLines.push('TYPE推定: '+aiState.lastTypeInferred);
+    if(aiState.lastErrorMsg)mcpLines.push('lastError: '+aiState.lastErrorMsg);
+    mcpLines.push('---');
+    mcpLines.push('MCP: exa_search (tool_choice=required)');
+    mcpLines.push('検索義務化: ON / Exa highlights max 2000 chars');
+    mcpPanel.textContent=mcpLines.join('\n');
   }
 
   function isTyping(){
@@ -501,15 +473,6 @@
     return'この問題は並べ替え問題です。TYPEは必ず sort にしてください。ANSWERSは正しい順序に並べたカードのテキストをカンマ区切りで返してください。カード番号や順位は使わないでください。\n例: 現在のカードが し, ぶ, や で正しい順序が し→や→ぶ の場合、ANSWERS: し, や, ぶ\n';
   }
   function clipText(s,max){return Array.from(String(s||'').replace(/\s+/g,' ').trim()).slice(0,max).join('')}
-  var EXA_NOISE=[/https?:\/\/\S+/g,/[「」『』【】《》〈〉\[\]（）()｛｝{}<>]/g,/(?:次の|以下の|下記の)(?:うち|中から|選択肢から|選択肢のうち|記述のうち|文のうち)?/g,/(?:正しい|適切な|適当な|誤っている|誤った|間違っている|当てはまる|該当する)(?:もの|物|文|記述|説明|選択肢|組み合わせ)?(?:を|は|が)?(?:すべて|全て|1つ|一つ|ひとつ|2つ|二つ)?(?:選びなさい|選んでください|選びましょう|選べ|選択しなさい|選択してください|答えなさい|答えてください|答えよ|回答してください)?/g,/(?:すべて|全て|全部)(?:選びなさい|選べ|選択してください|答えなさい)?/g,/(?:選びなさい|選んでください|選びましょう|選択してください|答えなさい|答えてください|答えよ|回答してください|述べよ|説明しなさい)/g,/(?:は|が)?(?:どれ|何|なん|どこ|いつ|誰|だれ|いくつ)(?:ですか|でしょうか|です|でしょう|か)?(?=[?？。!！\s]|$)/g,/\b(?:which of the following|select all that apply|choose the correct answer|true or false|the following)\b/gi,/^\s*(?:is|are|was|were|does|do|did)\s+/i];
-  function buildExaQuery(q){
-    var s=String(q||'').replace(/\s+/g,' ').trim();
-    EXA_NOISE.forEach(function(re){s=s.replace(re,' ')});
-    s=s.replace(/[、。，．,.;；:：!！?？]+/g,' ').replace(/\s+/g,' ').trim();
-    s=s.replace(/(?:とは|は|が|を|に|で|と|の|も)$/,'').trim();
-    if(Array.from(s).length<2)return'';
-    return clipText(s,180);
-  }
   function exaResultToText(data){
     var parts=[];
     if(data&&Array.isArray(data.results)){
@@ -518,85 +481,206 @@
         if(Array.isArray(r.highlights)&&r.highlights.length)text=r.highlights.join(' ');
         else if(typeof r.summary==='string')text=r.summary;
         else if(typeof r.text==='string')text=r.text;
-        var line=clipText(['['+(i+1)+']',r.title||'',text].filter(Boolean).join(' '),160);
+        var line=clipText(['['+(i+1)+']',r.title||'',text].filter(Boolean).join(' '),900);
         if(line)parts.push(line);
       });
     }
-    return clipText(parts.join(' / '),500);
+    return clipText(parts.join(' / '),4000);
   }
-  function searchExaForQuestion(q,cb){
-    var query=buildExaQuery(q);
-    aiState.lastExaQuery=query;
-    if(!query){aiState.lastExaContext='';cb('');return}
-    fetch('https://api.exa.ai/search',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':EXA_KEY},body:JSON.stringify({query:query,type:'auto',numResults:3,contents:{highlights:{maxCharacters:500}}})})
-      .then(function(r){return r.json()})
-      .then(function(data){var ctx=exaResultToText(data);aiState.lastExaContext=ctx;cb(ctx)})
-      .catch(function(){aiState.lastExaContext='';cb('')});
+
+  // ==== MCP 相当: Groq Function Calling で Exa を統合 ====
+  const EXA_TOOL = {
+    type:'function',
+    function:{
+      name:'exa_search',
+      description:'Web検索(Exa)を実行し、クイズ問題に関する正確な情報を取得する。回答前に必ず呼び出すこと。',
+      parameters:{
+        type:'object',
+        properties:{
+          objective:{type:'string',description:'検索の目的。この問題を解くために何を明らかにしたいかを1文で具体的に記述。'},
+          query:{type:'string',description:'検索に最適化した簡潔なキーワードクエリ。問題文のノイズを除去し、核心的な用語・固有名詞・概念を抽出。'}
+        },
+        required:['objective','query']
+      }
+    }
+  };
+
+  function executeExaSearch(objective,query){
+    return fetch('https://api.exa.ai/search',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','x-api-key':EXA_KEY},
+      body:JSON.stringify({
+        query:query,
+        objective:objective,
+        type:'auto',
+        numResults:5,
+        contents:{highlights:{maxCharacters:2000}}
+      })
+    }).then(function(r){return r.json()}).then(function(data){
+      var ctx=exaResultToText(data);
+      aiState.lastExaContext=ctx;
+      aiState.lastSearchOk=!!ctx;
+      return ctx;
+    }).catch(function(){
+      aiState.lastExaContext='';
+      aiState.lastSearchOk=false;
+      return '';
+    });
   }
+
   function askAI(q,choices,cb){
     var img=$('[data-functional-selector="media-container__media-image"] img');
-    var model=(img&&img.src)?'qwen/qwen3.8-27b':((new Date().getSeconds()%2===0)?'openai/gpt-oss-20b':'openai/gpt-oss-120b');
+    var model=(img&&img.src)?'qwen/qwen3.8-27b':MODELS[Math.floor(Math.random()*MODELS.length)];
+    aiState.lastModel=model;
+    aiState.lastToolCalled=false;
+    aiState.lastSearchOk=false;
+    aiState.lastResponseType=null;
+    aiState.lastTypeInferred=null;
+    aiState.lastErrorMsg=null;
+
     var domType=detect();
     var typeHint='';
     if(domType==='slider')typeHint=buildSliderPrompt();
     else if(domType==='jumble')typeHint=buildJumblePrompt();
-    var prompt='あなたはクイズ回答アシスタントです。以下のクイズの回答形式を判定し、回答を指定形式のみで返してください。\n回答形式:\n- single: 単一選択（1つだけ選ぶ）\n- multi: 複数選択（複数選ぶ）\n- sort: 並べ替え（現在表示されているパーツを正しい順番に並べる）\n- text: 自由記述\n- slider: 数値スライダー\n出力形式（この形式のみで返し、説明や他の文字は一切含めないこと）:\nTYPE: single または multi または sort または text または slider\nANSWERS: ...\nANSWERSの書き方:\n- single: ans番号を1つ（例: ans2）\n- multi: ans番号をカンマ区切りで複数（例: ans1, ans3）\n- sort: 正しい順序に並べたカードのテキストをカンマ区切り（例: し, や, ぶ）\n- text: 回答文字列\n- slider: 数値\n'+typeHint+'問題: '+q+'\n'+choices.map(function(x,i){return'ans'+(i+1)+': '+x}).join('\n');
-    function go(messages){
-      fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+K,'Content-Type':'application/json'},body:JSON.stringify({model:model,messages:messages,max_tokens:400,temperature:0,reasoning_effort:'low'})})
-        .then(function(r){return r.json()})
-        .then(function(d){
-          var m=(d.choices&&d.choices[0]&&d.choices[0].message)||{};
-          var content=m.content||'';
-          var reasoning=m.reasoning||'';
-          var text=(content+'\n'+reasoning).trim();
-          if(!text){cb(null);return}
-          var typeRe=/(?:TYPE|回答形式|形式|タイプ|種類)\s*[:：]\s*([^\n]+)/i;
-          var ansRe=/(?:ANSWERS?|ANS|回答|答え)\s*[:：]\s*([^\n]+)/i;
-          var type=null;
-          var tm=content.match(typeRe)||text.match(typeRe);
-          if(tm){
-            var v=tm[1].toLowerCase();
-            if(/single|単一|単独/.test(v))type='single';
-            else if(/multi|複数/.test(v))type='multi';
-            else if(/sort|並べ|ならべ|順番/.test(v))type='sort';
-            else if(/text|記述|自由/.test(v))type='text';
-            else if(/slider|スライダー|数値/.test(v))type='slider';
-          }
-          var ansText;
-          var cam=content.match(ansRe);
-          if(cam)ansText=cam[1];
-          else{var tam=text.match(ansRe);ansText=tam?tam[1]:(/ans\d+/i.test(content)?content:text)}
-          if(!type){
-            if(domType==='jumble')type='sort';
-            else if(domType==='slider')type='slider';
-            else if(domType==='open_ended')type='text';
-            else{
-              var infer=/ans\d+/i.test(content)?content:text;
-              if(/ans\d+\s*[:：]\s*\d+/i.test(infer))type='sort';
-              else if(new Set(Array.from(infer.matchAll(/ans([1-9]\d*)/gi)).map(function(x){return x[1]})).size>1)type='multi';
-              else if(/ans\d+/i.test(infer))type='single';
-              else type='text';
-            }
-          }
-          cb({type:type,ansText:String(ansText||'').trim(),raw:text});
-        })
-        .catch(function(){cb(null)});
-    }
-    function sendToGroq(exaContext){
-      var finalPrompt=prompt;
-      if(exaContext)finalPrompt+='\n参考検索結果(Exa):\n'+clipText(exaContext,500)+'\n';
+
+    var sysPrompt=
+      'あなたはクイズ回答アシスタントです。出題範囲は無制限で、あらゆるジャンル(学術、歴史、科学、数学、言語、文学、芸術、文化、時事、専門知識、日常常識など)の問題が出題されます。\n'+
+      '\n【最重要・必須事項】\n'+
+      '回答の前に必ず exa_search ツールを呼び出してWeb検索を実行してください。検索は義務であり、検索なしでの回答は固く禁止します。\n'+
+      '\n【exa_search の引数設計】\n'+
+      '- objective: この問題を解くために「何を明らかにしたいか」を1文で具体的に記述(例: "日本の歴史上、明治維新の主要な出来事と年号を正確に特定する")。\n'+
+      '- query: 検索エンジンに渡す最適化クエリ。問題文のノイズ(「次のうち」「正しいものは」など)を除去し、核心的な用語・固有名詞・概念・年号を抽出。簡潔で具体的に。\n'+
+      '\n【回答形式】\n'+
+      '検索結果を踏まえ、以下の形式のみで最終回答を返してください。説明や他の文字は一切含めないこと:\n'+
+      'TYPE: single または multi または sort または text または slider\n'+
+      'ANSWERS: ...\n'+
+      '回答形式の説明:\n'+
+      '- single: 単一選択(ans番号を1つ、例: ans2)\n'+
+      '- multi: 複数選択(ans番号をカンマ区切り、例: ans1, ans3)\n'+
+      '- sort: 並べ替え(正しい順に並べたカードテキストをカンマ区切り)\n'+
+      '- text: 自由記述(回答文字列)\n'+
+      '- slider: 数値\n'+
+      typeHint;
+
+    var userPrompt='問題: '+q+'\n'+choices.map(function(x,i){return'ans'+(i+1)+': '+x}).join('\n');
+
+    function buildUserContent(){
       if(img&&img.src){
-        fetch(img.src).then(function(r){return r.blob()}).then(function(b){
-          var fr=new FileReader();
-          fr.onload=function(){go([{role:'user',content:[{type:'text',text:finalPrompt+'\n画像も参考にして回答してください。'},{type:'image_url',image_url:{url:fr.result}}]}])};
-          fr.readAsDataURL(b);
-        }).catch(function(){go([{role:'user',content:finalPrompt}])});
-      }else{
-        go([{role:'user',content:finalPrompt}]);
+        return new Promise(function(resolve){
+          fetch(img.src).then(function(r){return r.blob()}).then(function(b){
+            var fr=new FileReader();
+            fr.onload=function(){
+              resolve([{type:'text',text:userPrompt+'\n画像も参考にしてください。'},{type:'image_url',image_url:{url:fr.result}}]);
+            };
+            fr.readAsDataURL(b);
+          }).catch(function(){resolve(userPrompt)});
+        });
       }
+      return Promise.resolve(userPrompt);
     }
-    searchExaForQuestion(q,function(exaContext){sendToGroq(exaContext)});
+
+    function parseAnswer(content,reasoning){
+      var text=((content||'')+'\n'+(reasoning||'')).trim();
+      if(!text)return null;
+      var typeRe=/(?:TYPE|回答形式|形式|タイプ|種類)\s*[:：]\s*([^\n]+)/i;
+      var ansRe=/(?:ANSWERS?|ANS|回答|答え)\s*[:：]\s*([^\n]+)/i;
+      var type=null;
+      var tm=content.match(typeRe)||text.match(typeRe);
+      if(tm){
+        var v=tm[1].toLowerCase();
+        if(/single|単一|単独/.test(v))type='single';
+        else if(/multi|複数/.test(v))type='multi';
+        else if(/sort|並べ|ならべ|順番/.test(v))type='sort';
+        else if(/text|記述|自由/.test(v))type='text';
+        else if(/slider|スライダー|数値/.test(v))type='slider';
+      }
+      var ansText;
+      var cam=content.match(ansRe);
+      if(cam)ansText=cam[1];
+      else{var tam=text.match(ansRe);ansText=tam?tam[1]:(/ans\d+/i.test(content)?content:text)}
+      if(!type){
+        if(domType==='jumble')type='sort';
+        else if(domType==='slider')type='slider';
+        else if(domType==='open_ended')type='text';
+        else{
+          var infer=/ans\d+/i.test(content)?content:text;
+          if(/ans\d+\s*[:：]\s*\d+/i.test(infer))type='sort';
+          else if(new Set(Array.from(infer.matchAll(/ans([1-9]\d*)/gi)).map(function(x){return x[1]})).size>1)type='multi';
+          else if(/ans\d+/i.test(infer))type='single';
+          else type='text';
+        }
+      }
+      return {type:type,ansText:String(ansText||'').trim(),raw:text};
+    }
+
+    function groqCall(messages,withTools){
+      var body={
+        model:model,
+        messages:messages,
+        max_tokens:1500,
+        temperature:0
+      };
+      if(withTools){
+        body.tools=[EXA_TOOL];
+        body.tool_choice='required';
+      }
+      return fetch('https://api.groq.com/openai/v1/chat/completions',{
+        method:'POST',
+        headers:{Authorization:'Bearer '+K,'Content-Type':'application/json'},
+        body:JSON.stringify(body)
+      }).then(function(r){return r.json()});
+    }
+
+    buildUserContent().then(function(userContent){
+      var messages=[
+        {role:'system',content:sysPrompt},
+        {role:'user',content:userContent}
+      ];
+
+      groqCall(messages,true).then(function(d){
+        if(d.error){aiState.lastErrorMsg=String(d.error.message||d.error);cb(null);return}
+        var m=(d.choices&&d.choices[0]&&d.choices[0].message)||{};
+        var toolCalls=m.tool_calls||[];
+
+        if(toolCalls.length>0){
+          var tc=toolCalls[0];
+          var args={};
+          try{args=JSON.parse(tc.function.arguments||'{}')}catch(_){}
+          var objective=args.objective||('Quiz question: '+q);
+          var query=args.query||q;
+          aiState.lastToolCalled=true;
+          aiState.lastExaObjective=objective;
+          aiState.lastExaQuery=query;
+
+          executeExaSearch(objective,query).then(function(ctx){
+            messages.push(m);
+            messages.push({
+              role:'tool',
+              tool_call_id:tc.id,
+              content:ctx||'(検索結果なし)'
+            });
+            groqCall(messages,false).then(function(d2){
+              if(d2.error){aiState.lastErrorMsg=String(d2.error.message||d2.error);cb(null);return}
+              var m2=(d2.choices&&d2.choices[0]&&d2.choices[0].message)||{};
+              var res=parseAnswer(m2.content||'',m2.reasoning||'');
+              if(res){
+                aiState.lastResponseType=res.type;
+                if(!/TYPE|ANSWERS/i.test(m2.content||''))aiState.lastTypeInferred='inferred';
+              }
+              cb(res);
+            }).catch(function(e){aiState.lastErrorMsg=String(e&&e.message||e);cb(null)});
+          });
+        }else{
+          // フォールバック: ツール呼び出しが無い場合でもコンテンツから解析
+          aiState.lastErrorMsg='tool_call missing (fallback)';
+          var res=parseAnswer(m.content||'',m.reasoning||'');
+          if(res)aiState.lastTypeInferred='inferred-no-tool';
+          cb(res);
+        }
+      }).catch(function(e){aiState.lastErrorMsg=String(e&&e.message||e);cb(null)});
+    });
   }
+
   function applySliderValue(v,done){
     var tries=0;
     function attempt(){
@@ -813,8 +897,6 @@
   window.xmiIOL.onCleanup(function(){
     if(window.__xmiIOLAutoTimer)clearInterval(window.__xmiIOLAutoTimer);
     if(window.__xmiIOLInfoTimer)clearInterval(window.__xmiIOLInfoTimer);
-    if(window.__xmiIOLAvatarObserver)window.__xmiIOLAvatarObserver.disconnect();
-
     var hub = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
     if(hub && typeof hub.remove === 'function' && window.__xmiIOLAutoWsHandler){
       try{ hub.remove(window.__xmiIOLAutoWsHandler); }catch(_){}

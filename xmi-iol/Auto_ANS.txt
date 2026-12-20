@@ -33,7 +33,10 @@
     radius:      '4px'
   };
 
-  var MODELS = ['qwen/qwen3.8-27b','openai/gpt-oss-20b','openai/gpt-oss-120b'];
+  // tool calling 対応モデル（画像なし時はランダム）
+  var TOOL_MODELS = ['openai/gpt-oss-20b','openai/gpt-oss-120b'];
+  // 画像あり時は vision 対応の qwen を優先
+  var VISION_MODEL = 'qwen/qwen3.8-27b';
 
   function detect(){
     if($('[data-functional-selector^="draggable-jumble-card-"]'))return'jumble';
@@ -202,7 +205,8 @@
     lastSliderTarget:null,lastSliderActual:null,lastJumbleTarget:null,
     lastExaQuery:null,lastExaObjective:null,lastExaContext:null,
     lastModel:null,lastToolCalled:false,lastSearchOk:false,
-    lastResponseType:null,lastTypeInferred:null,lastErrorMsg:null
+    lastResponseType:null,lastTypeInferred:null,lastErrorMsg:null,
+    reqCount:0,dedupeHits:0,retryCount:0,lastReqKey:null
   });
 
   var root=document.createElement('div');
@@ -231,22 +235,11 @@
     knob.style.cssText='position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:'+COL.radius+';background:'+COL.text+';transition:left .2s,background .2s;';
     wrap.appendChild(knob);
     function render(){
-      if(checked){
-        knob.style.left='20px';
-        knob.style.background=COL.accent;
-        wrap.style.background=COL.glassBgHover;
-      }else{
-        knob.style.left='2px';
-        knob.style.background=COL.text;
-        wrap.style.background=COL.glassBg;
-      }
+      if(checked){knob.style.left='20px';knob.style.background=COL.accent;wrap.style.background=COL.glassBgHover;}
+      else{knob.style.left='2px';knob.style.background=COL.text;wrap.style.background=COL.glassBg;}
     }
     render();
-    wrap.addEventListener('click',function(){
-      checked=!checked;
-      render();
-      if(typeof onChange==='function')onChange(checked);
-    });
+    wrap.addEventListener('click',function(){checked=!checked;render();if(typeof onChange==='function')onChange(checked);});
     return wrap;
   }
   function glassNum(value,min,max,step,onChange){
@@ -254,9 +247,7 @@
     s.type='number';s.min=String(min);s.max=String(max);s.step=String(step);s.value=String(value);
     s.style.cssText='width:72px;box-sizing:border-box;padding:4px 6px;border-radius:'+COL.radius+';border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif;text-align:right;';
     s.addEventListener('change',function(){
-      var v=Number(s.value);if(isNaN(v))v=min;
-      v=Math.min(Math.max(v,min),max);
-      s.value=String(v);
+      var v=Number(s.value);if(isNaN(v))v=min;v=Math.min(Math.max(v,min),max);s.value=String(v);
       if(typeof onChange==='function')onChange(v);
     });
     return s;
@@ -275,10 +266,7 @@
     input.style.cssText='position:relative;width:100%;margin:0;background:transparent;appearance:none;-webkit-appearance:none;outline:none;cursor:pointer;z-index:2;';
     wrap.appendChild(input);
     function updateFill(){
-      var p=(Number(input.value)-min)/(max-min);
-      if(!isFinite(p))p=0;
-      p=Math.max(0,Math.min(1,p));
-      fill.style.width=(p*100)+'%';
+      var p=(Number(input.value)-min)/(max-min);if(!isFinite(p))p=0;p=Math.max(0,Math.min(1,p));fill.style.width=(p*100)+'%';
     }
     updateFill();
     input.addEventListener('input',function(){updateFill();if(typeof onInput==='function')onInput(Number(input.value));});
@@ -303,11 +291,10 @@
   isAuto.appendChild(rAuto);
   root.appendChild(isAuto);
 
-  // アイランド: 遅延（数値入力のみ）
+  // アイランド: 遅延
   var isDelay=island();
   var rDelay=rowLabel('遅延（秒）');
   isDelay.appendChild(rDelay);
-
   var delayInputs=document.createElement('div');
   delayInputs.style.cssText='display:flex;align-items:center;gap:6px;';
   var lblLo=document.createElement('span');lblLo.textContent='下限';lblLo.style.cssText='font-size:11px;color:'+COL.label+';';
@@ -316,7 +303,6 @@
   var numHi=glassNum(aiState.delayMax,0,10,0.1,function(v){aiState.delayMax=v;delayHint.textContent='下限 '+aiState.delayMin+' 〜 上限 '+aiState.delayMax+' 秒';});
   delayInputs.appendChild(lblLo);delayInputs.appendChild(numLo);delayInputs.appendChild(lblHi);delayInputs.appendChild(numHi);
   isDelay.appendChild(delayInputs);
-
   var delayHint=document.createElement('div');
   delayHint.textContent='下限 '+aiState.delayMin+' 〜 上限 '+aiState.delayMax+' 秒';
   delayHint.style.cssText='font-size:11px;color:'+COL.label+';';
@@ -331,7 +317,6 @@
   accVal.style.cssText='font-size:11px;color:'+COL.accent+';font-weight:bold;';
   rAcc.appendChild(accVal);
   isAcc.appendChild(rAcc);
-
   var accRow=document.createElement('div');
   accRow.style.cssText='display:flex;align-items:center;gap:8px;';
   var accRange=glassSlider(0,100,1,aiState.accuracy,function(v){aiState.accuracy=v;accVal.textContent=v+'%';},function(v){aiState.accuracy=v;accVal.textContent=v+'%';});
@@ -370,7 +355,7 @@
   mcpTitle.style.cssText='font-size:11px;color:'+COL.label+';';
   isMcp.appendChild(mcpTitle);
   const mcpPanel=document.createElement('div');
-  mcpPanel.style.cssText='padding:6px 8px;border-radius:'+COL.radius+';border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:10px;line-height:1.45;color:'+COL.info+';white-space:pre-wrap;word-break:break-all;max-height:140px;overflow-y:auto;font-family:ui-monospace,Menlo,Consolas,monospace;';
+  mcpPanel.style.cssText='padding:6px 8px;border-radius:'+COL.radius+';border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);font-size:10px;line-height:1.45;color:'+COL.info+';white-space:pre-wrap;word-break:break-all;max-height:160px;overflow-y:auto;font-family:ui-monospace,Menlo,Consolas,monospace;';
   mcpPanel.textContent='(待機中)';
   isMcp.appendChild(mcpPanel);
   root.appendChild(isMcp);
@@ -410,7 +395,6 @@
     }catch(e){lines.push('(取得エラー: '+e.message+')')}
     infoPanel.textContent=lines.join('\n')||'(なし)';
 
-    // MCP/Exa確認用
     var mcpLines=[];
     mcpLines.push('Model: '+(aiState.lastModel||'(未選択)'));
     mcpLines.push('ツール呼び出し: '+(aiState.lastToolCalled?'✓ 成功':'— / 未実行'));
@@ -422,8 +406,9 @@
     if(aiState.lastTypeInferred)mcpLines.push('TYPE推定: '+aiState.lastTypeInferred);
     if(aiState.lastErrorMsg)mcpLines.push('lastError: '+aiState.lastErrorMsg);
     mcpLines.push('---');
-    mcpLines.push('MCP: exa_search (tool_choice=required)');
-    mcpLines.push('検索義務化: ON / Exa highlights max 2000 chars');
+    mcpLines.push('reqCount: '+aiState.reqCount+' / retry: '+aiState.retryCount+' / dedupe: '+aiState.dedupeHits);
+    mcpLines.push('Exa proxy: '+(hasExaProxy()?'✓ 利用可':'✗ なし(検索スキップ)'));
+    mcpLines.push('MCP: exa_search (tool_choice=required, 1回目のみ)');
     mcpPanel.textContent=mcpLines.join('\n');
   }
 
@@ -488,6 +473,26 @@
     return clipText(parts.join(' / '),4000);
   }
 
+  // ==== Exa プロキシ検出 ====
+  function hasExaProxy(){
+    if(window.__xmiIOL_PROXY && typeof window.__xmiIOL_PROXY.exa==='function')return true;
+    if(window.xmiIOL && typeof window.xmiIOL.proxyFetch==='function')return true;
+    return false;
+  }
+  function exaFetchProxy(payload){
+    if(window.__xmiIOL_PROXY && typeof window.__xmiIOL_PROXY.exa==='function'){
+      return Promise.resolve(window.__xmiIOL_PROXY.exa(payload));
+    }
+    if(window.xmiIOL && typeof window.xmiIOL.proxyFetch==='function'){
+      return window.xmiIOL.proxyFetch('https://api.exa.ai/search',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','x-api-key':EXA_KEY},
+        body:JSON.stringify(payload)
+      }).then(function(r){return r.json()});
+    }
+    return Promise.reject(new Error('no-exa-proxy'));
+  }
+
   // ==== MCP 相当: Groq Function Calling で Exa を統合 ====
   const EXA_TOOL = {
     type:'function',
@@ -506,17 +511,18 @@
   };
 
   function executeExaSearch(objective,query){
-    return fetch('https://api.exa.ai/search',{
-      method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':EXA_KEY},
-      body:JSON.stringify({
-        query:query,
-        objective:objective,
-        type:'auto',
-        numResults:5,
-        contents:{highlights:{maxCharacters:2000}}
-      })
-    }).then(function(r){return r.json()}).then(function(data){
+    if(!hasExaProxy()){
+      aiState.lastExaContext='';
+      aiState.lastSearchOk=false;
+      return Promise.resolve('');
+    }
+    return exaFetchProxy({
+      query:query,
+      objective:objective,
+      type:'auto',
+      numResults:5,
+      contents:{highlights:{maxCharacters:2000}}
+    }).then(function(data){
       var ctx=exaResultToText(data);
       aiState.lastExaContext=ctx;
       aiState.lastSearchOk=!!ctx;
@@ -529,8 +535,18 @@
   }
 
   function askAI(q,choices,cb){
+    var reqKey=normText(q)+'||'+choices.join('|');
+    if(aiState.lastReqKey===reqKey){
+      aiState.dedupeHits++;
+      cb(null);
+      return;
+    }
+    aiState.lastReqKey=reqKey;
+    aiState.reqCount++;
+
     var img=$('[data-functional-selector="media-container__media-image"] img');
-    var model=(img&&img.src)?'qwen/qwen3.8-27b':MODELS[Math.floor(Math.random()*MODELS.length)];
+    var hasImg=!!(img&&img.src);
+    var model=hasImg?VISION_MODEL:TOOL_MODELS[Math.floor(Math.random()*TOOL_MODELS.length)];
     aiState.lastModel=model;
     aiState.lastToolCalled=false;
     aiState.lastSearchOk=false;
@@ -565,7 +581,7 @@
     var userPrompt='問題: '+q+'\n'+choices.map(function(x,i){return'ans'+(i+1)+': '+x}).join('\n');
 
     function buildUserContent(){
-      if(img&&img.src){
+      if(hasImg){
         return new Promise(function(resolve){
           fetch(img.src).then(function(r){return r.blob()}).then(function(b){
             var fr=new FileReader();
@@ -628,7 +644,13 @@
         method:'POST',
         headers:{Authorization:'Bearer '+K,'Content-Type':'application/json'},
         body:JSON.stringify(body)
-      }).then(function(r){return r.json()});
+      }).then(function(r){
+        if(r.status===429){
+          aiState.lastErrorMsg='429 rate limited';
+          return null;
+        }
+        return r.json();
+      });
     }
 
     buildUserContent().then(function(userContent){
@@ -638,11 +660,12 @@
       ];
 
       groqCall(messages,true).then(function(d){
+        if(!d){cb(null);return}
         if(d.error){aiState.lastErrorMsg=String(d.error.message||d.error);cb(null);return}
         var m=(d.choices&&d.choices[0]&&d.choices[0].message)||{};
         var toolCalls=m.tool_calls||[];
 
-        if(toolCalls.length>0){
+        if(toolCalls.length>0 && hasExaProxy()){
           var tc=toolCalls[0];
           var args={};
           try{args=JSON.parse(tc.function.arguments||'{}')}catch(_){}
@@ -653,15 +676,23 @@
           aiState.lastExaQuery=query;
 
           executeExaSearch(objective,query).then(function(ctx){
-            messages.push(m);
+            // assistant メッセージを整形して push（content null / reasoning を除去）
+            messages.push({
+              role:'assistant',
+              content:m.content||'',
+              tool_calls:toolCalls.map(function(t){return {id:t.id,type:'function',function:{name:t.function.name,arguments:t.function.arguments}}})
+            });
             messages.push({
               role:'tool',
               tool_call_id:tc.id,
               content:ctx||'(検索結果なし)'
             });
-            groqCall(messages,false).then(function(d2){
+            // 2回目も tools を渡す（tool メッセージがあるのに tools が無いと 400 になる）
+            groqCall(messages,true).then(function(d2){
+              if(!d2){cb(null);return}
               if(d2.error){aiState.lastErrorMsg=String(d2.error.message||d2.error);cb(null);return}
               var m2=(d2.choices&&d2.choices[0]&&d2.choices[0].message)||{};
+              // 2回目は tool_choice:auto で再ツール呼び出しを許容するが、無ければ内容を解析
               var res=parseAnswer(m2.content||'',m2.reasoning||'');
               if(res){
                 aiState.lastResponseType=res.type;
@@ -671,8 +702,9 @@
             }).catch(function(e){aiState.lastErrorMsg=String(e&&e.message||e);cb(null)});
           });
         }else{
-          // フォールバック: ツール呼び出しが無い場合でもコンテンツから解析
-          aiState.lastErrorMsg='tool_call missing (fallback)';
+          // プロキシ無し or ツール呼び出し無し → 1回目の内容から直接解析（追加リクエストしない）
+          if(!hasExaProxy())aiState.lastErrorMsg='exa-proxy unavailable (search skipped)';
+          else if(toolCalls.length===0)aiState.lastErrorMsg='tool_call missing';
           var res=parseAnswer(m.content||'',m.reasoning||'');
           if(res)aiState.lastTypeInferred='inferred-no-tool';
           cb(res);
@@ -839,7 +871,7 @@
       else{
         renderAns('取得失敗','AI回答: (取得失敗)');
         aiState.failCount[key]=(aiState.failCount[key]||0)+1;
-        if(aiState.failCount[key]>=3)aiState.failed[key]=true;
+        if(aiState.failCount[key]>=2)aiState.failed[key]=true;
         else aiState.lastQ=null;
       }
     });
@@ -872,6 +904,9 @@
               choices:(c.choices||[]).map(function(x){return x.answer||x.text||''}).filter(function(x){return x!==''})
             };
             var key='ws||'+c.gameBlockIndex;
+            // 既にUI側のポーリングで取得済みの質問は先読みしない
+            var uiKey=detect()+'||'+normText(c.title)+'||'+wsState.lastQ1.choices.join('|');
+            if(aiState.lastQ===uiKey)return;
             if(!wsState.ansCache[key]&&!wsState.ansPending[key]){
               wsState.ansPending[key]=1;
               var t=wsState.lastQ1;
@@ -889,8 +924,8 @@
     window.__xmiIOLAutoWsHandler = handler;
   })();
 
-  window.__xmiIOLAutoTimer=setInterval(function(){if(isTyping())return;checkQuestion()},800);
-  window.__xmiIOLInfoTimer=setInterval(refreshInfoPanel,400);
+  window.__xmiIOLAutoTimer=setInterval(function(){if(isTyping())return;checkQuestion()},1200);
+  window.__xmiIOLInfoTimer=setInterval(refreshInfoPanel,500);
   setTimeout(checkQuestion,300);
   setTimeout(refreshInfoPanel,200);
 

@@ -27,13 +27,13 @@
   var S=window.__xmiIOLRRState||{};
   window.__xmiIOLRRState=S;
 
-  /* ===== 前インスタンスの防御的解放（多重注入対策） ===== */
+  /* ===== 前インスタンスの防御的解放（多重注入・旧版からの更新対策） ===== */
   var INST={};
   try{
     if(S.autoAnswerTimer)clearTimeout(S.autoAnswerTimer);
     if(S.autoChargeTimer)clearInterval(S.autoChargeTimer);
     if(S.autoChargeScanTimer)clearTimeout(S.autoChargeScanTimer);
-    if(S.autoChargePressTimer)clearTimeout(S.autoChargePressTimer);
+    if(S.autoChargePressTimer)clearTimeout(S.autoChargePressTimer); /* 旧版残骸 */
     if(S.autoChargeObserver)S.autoChargeObserver.disconnect();
     try{ if(typeof S.chargeRelease==='function')S.chargeRelease(); }catch(_){}
     if(S.toastTimers){
@@ -43,17 +43,16 @@
       });
     }
   }catch(_){}
-  S.inst=INST; /* 旧インスタンスのコールバックを無効化するトークン */
+  S.inst=INST;
 
   S.on=true;S.ws=null;S.cid=null;S.gid=null;S.nid=0;
   S.blocks=[];S.currentIndex=-1;S.phase=null;
   S.wsQuestions={};S.wsLastIndex=null;
   S.autoAnswerOn=false;S.autoAnswerTimer=null;S.autoAnswerLastKey=null;
   S.autoChargeOn=false;S.autoChargeTimer=null;S.autoChargeObserver=null;
-  S.autoChargeScanTimer=null;S.autoChargePressTimer=null;
-  S.chargeBusy=false;S.chargeTarget=null;S.chargeRelease=null;S.lastChargeAt=0;
+  S.autoChargeScanTimer=null;
+  S.chargeHeldEl=null;S.chargeRelease=null;
   S.chargePressEnabled=true;
-  S.chargedEls=new WeakSet();
   S.toastTimers=[];
 
   if(!document.getElementById('xmiIOLFont')){
@@ -90,7 +89,26 @@
 
   var $=function(s){return document.querySelector(s);};
   var $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s));};
-  function normText(s){return String(s).replace(/[\s　 ]+/g,'').replace(/^[、。，．,.;；:：!！?？]+|[、。，．,.;；:：!！?？]+$/g,'').trim();}
+  function normText(s){
+    var t=String(s);
+    try{t=t.normalize('NFKC');}catch(_){}
+    return t.replace(/[\s　 ]+/g,'').replace(/^[、。，．,.;；:：!！?？]+|[、。，．,.;；:：!！?？]+$/g,'').trim();
+  }
+  function titleMatch(a,b){
+    var x=normText(a),y=normText(b);
+    if(!x||!y)return false;
+    if(x===y)return true;
+    var s=x.length<y.length?x:y, l=x.length<y.length?y:x;
+    if(s.length>=6&&l.indexOf(s)===0)return true;
+    if(s.length>=8&&l.indexOf(s)>-1)return true;
+    return false;
+  }
+  function tfNorm(t){
+    var x=normText(t).toLowerCase();
+    if(['〇','○','◯','マル','まる','true','正解','はい','yes'].indexOf(x)>-1)return 'T';
+    if(['✕','×','✖','バツ','ばつ','false','不正解','いいえ','no'].indexOf(x)>-1)return 'F';
+    return x;
+  }
 
   function detect(){
     if($('[data-functional-selector^="draggable-jumble-card-"]'))return'jumble';
@@ -152,28 +170,6 @@
       if(found)return true;
     }catch(e){}
     try{el.click();return true;}catch(e){return false;}
-  }
-  function multiSelectOne(lb){
-    if(!lb)return false;
-    try{
-      var K2=Object.keys(lb).find(function(k){return k.indexOf('__reactProps$')===0;});
-      var F=Object.keys(lb).find(function(k){return k.indexOf('__reactFiber$')===0;});
-      var setC=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'checked').set;
-      var f=F&&lb[F]?lb[F]:null;
-      var ic=f&&f.memoizedProps?f.memoizedProps.isChecked:false;
-      if(typeof ic==='function'?ic():ic)return true;
-      var cb=lb.querySelector('input[type="checkbox"]');if(!cb)return false;
-      setC.call(cb,true);
-      var p=K2&&lb[K2]?lb[K2]:null;
-      var pCb=Object.keys(cb).find(function(k){return k.indexOf('__reactProps$')===0;});
-      var p2=pCb&&cb[pCb]?cb[pCb]:null;
-      var ev={isTrusted:true,target:cb,currentTarget:cb,nativeEvent:{target:cb},preventDefault:function(){},stopPropagation:function(){},persist:function(){}};
-      if(p2&&typeof p2.onChange==='function'){p2.onChange(ev);return true;}
-      if(p&&typeof p.onChange==='function'){p.onChange(ev);return true;}
-      cb.dispatchEvent(new Event('change',{bubbles:true}));
-      cb.dispatchEvent(new Event('input',{bubbles:true}));
-      return true;
-    }catch(e){return false;}
   }
   function setReactValue(el,value){
     if(!el)return;
@@ -251,15 +247,21 @@
     tick();
   }
 
-  function findGameBlocks(obj, depth){
-    depth=depth||0;
-    if(!obj||typeof obj!=='object'||depth>6)return null;
-    if(Array.isArray(obj.gameBlocks)&&obj.gameBlocks.length>0)return obj.gameBlocks;
+  /* ===== 問題データの取得（gameBlocks / questions 両対応・content オブジェクト形式対応） ===== */
+  function looksLikeQuestion(b){
+    return !!b&&typeof b==='object'&&typeof (b.question||b.title)==='string'&&Array.isArray(b.choices);
+  }
+  function findQuestionList(obj,depth,budget){
+    depth=depth||0;budget=budget||{n:0};
+    if(!obj||typeof obj!=='object'||depth>8||budget.n>4000)return null;
+    budget.n++;
+    if(Array.isArray(obj.gameBlocks)&&obj.gameBlocks.some(looksLikeQuestion))return obj.gameBlocks;
+    if(Array.isArray(obj.questions)&&obj.questions.some(looksLikeQuestion))return obj.questions;
     for(var k in obj){
       if(!Object.prototype.hasOwnProperty.call(obj,k))continue;
       var v=obj[k];
       if(v&&typeof v==='object'){
-        var r=findGameBlocks(v,depth+1);
+        var r=findQuestionList(v,depth+1,budget);
         if(r)return r;
       }
     }
@@ -267,55 +269,70 @@
   }
 
   function parsePlayerContent(d){
-    if(!d||typeof d.content!=='string')return;
-    var content;
-    try{content=JSON.parse(d.content);}catch(e){return;}
+    if(!d)return;
+    var raw=(typeof d.content==='string')?d.content:'';
+    var content=d.content;
+    if(typeof content==='string'){
+      try{content=JSON.parse(content);}catch(e){return;}
+      if(typeof content==='string'){try{content=JSON.parse(content);}catch(e){}} /* 二重エンコード対策 */
+    }
+    if(d.id===128&&typeof content==='boolean'){
+      S.phase=content?'quiz':'interlude';
+      LOG('phase via id=128:', S.phase);
+      return;
+    }
     if(!content||typeof content!=='object')return;
 
-    if(d.id===1 && content.title){
-      var idx=content.gameBlockIndex;
-      var choices=(content.choices||[]).map(function(x){return x.answer||x.text||'';}).filter(function(x){return x!=='';});
-      var correctIdx=-1;
-      if(Array.isArray(content.choices)){
-        for(var i=0;i<content.choices.length;i++){
-          if(content.choices[i] && content.choices[i].correct){correctIdx=i;break;}
-        }
+    /* 個別問題ペイロード（id に依存せず構造で判定） */
+    var qTitle=content.title||content.question||'';
+    if(typeof qTitle==='string'&&qTitle&&Array.isArray(content.choices)){
+      var idx=(typeof content.gameBlockIndex==='number')?content.gameBlockIndex:
+              (typeof content.questionIndex==='number')?content.questionIndex:
+              (typeof content.index==='number')?content.index:'__last';
+      var texts=[],indices=[];
+      for(var i=0;i<content.choices.length;i++){
+        var c=content.choices[i]||{};
+        var t=(c.answer||c.text||'');
+        if(c.correct){indices.push(i);if(t)texts.push(String(t).trim());}
       }
       S.wsQuestions[idx]={
         index:idx,
         qtype:content.type||'quiz',
-        title:content.title,
-        choices:choices,
-        correctIdx:correctIdx,
-        correctTexts:(correctIdx>=0 && choices[correctIdx]) ? [choices[correctIdx].trim()] : []
+        title:qTitle,
+        choices:content.choices.map(function(c){return (c&&(c.answer||c.text))||'';}),
+        correctIdx:indices.length?indices[0]:-1,
+        correctIndices:indices,
+        correctTexts:texts
       };
       S.wsLastIndex=idx;
-      S.currentIndex=idx;
-      LOG('ws Q idx='+idx+' type='+content.type+' title='+String(content.title).slice(0,30)+' correctIdx='+correctIdx+' correctTexts='+JSON.stringify(S.wsQuestions[idx].correctTexts));
+      if(typeof idx==='number')S.currentIndex=idx;
+      LOG('ws Q idx='+idx+' type='+(content.type||'?')+' title='+String(qTitle).slice(0,30)+' correct='+JSON.stringify(indices));
       return;
     }
 
-    /* gameBlocks を含まないメッセージでは深さ6の全探索を行わない */
-    var blocks = d.content.indexOf('gameBlocks')!==-1 ? findGameBlocks(content) : null;
-    if(blocks){
-      S.blocks=blocks.map(function(b,i){
-        return {
-          index:i,
-          question:b.question||'',
-          type:b.type||'quiz',
-          layout:b.layout||'CLASSIC',
-          choices:Array.isArray(b.choices)?b.choices.map(function(c,j){
-            return {letter:String.fromCharCode(65+j),answer:c.answer||'',correct:!!c.correct};
-          }):[]
-        };
-      });
-      LOG('gameBlocks from id='+d.id+': count='+S.blocks.length);
-      return;
-    }
-
-    if(d.id===128&&typeof content==='boolean'){
-      S.phase=content?'quiz':'interlude';
-      LOG('phase via id=128:', S.phase);
+    /* 最初に取得した問題一覧 */
+    if(!raw||raw.indexOf('gameBlocks')!==-1||raw.indexOf('questions')!==-1){
+      var blocks=findQuestionList(content);
+      if(blocks){
+        var mapped=[];
+        blocks.forEach(function(b){
+          if(!b||typeof b!=='object'||!Array.isArray(b.choices))return;
+          mapped.push({
+            index:mapped.length,
+            question:b.question||b.title||'',
+            type:b.type||'quiz',
+            layout:b.layout||'CLASSIC',
+            choices:b.choices.map(function(c,j){
+              return {letter:String.fromCharCode(65+j),answer:(c&&(c.answer||c.text))||'',correct:!!(c&&c.correct)};
+            })
+          });
+        });
+        if(mapped.length){
+          S.blocks=mapped;
+          LOG('question list captured: count='+mapped.length);
+        }
+        return;
+      }
     }
   }
 
@@ -338,13 +355,12 @@
       }
     }catch(e){LOG('ex error:', e.message);}
   }
-  window.__xmiIOLRRKahoot={state:S}; /* 規約9: __xmiIOL プレフィックス */
+  window.__xmiIOLRRKahoot={state:S};
 
   /* ===== WS ハブ登録（自前 prototype 書き換えはしない） ===== */
   var hub = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
   var wsHandler = null;
   if(hub && typeof hub.add==='function'){
-    /* 多重注入時に旧ハンドラが残らないよう先に解除 */
     if(typeof hub.remove==='function' && window.__xmiIOLRRWsHandler){
       try{ hub.remove(window.__xmiIOLRRWsHandler); }catch(_){}
       window.__xmiIOLRRWsHandler=null;
@@ -484,32 +500,52 @@
     var mn=parseFloat(inpMin.value); if(isNaN(mn)||mn<0) mn=0;
     var mx=parseFloat(inpMax.value); if(isNaN(mx)||mx<0) mx=0;
     if(mx<mn){var t=mn;mn=mx;mx=t;}
-    /* 0秒指定時のタイトな再帰ループ防止（内部下限100ms） */
     return Math.max(100, Math.floor((Math.random()*(mx-mn)+mn)*1000));
   }
 
+  function mkInfo(texts,indices,source){
+    return {texts:(texts||[]).filter(function(t){return t&&t.length;}),indices:indices||[],source:source};
+  }
+  function blockInfo(b,source){
+    var texts=[],indices=[];
+    b.choices.forEach(function(c,i){
+      if(c.correct){indices.push(i);if(c.answer)texts.push(c.answer.trim());}
+    });
+    return (texts.length||indices.length)?mkInfo(texts,indices,source):null;
+  }
   function getCurrentCorrectTexts(){
     var titleEl=$('[data-functional-selector="block-title"]');
     var domTitle=titleEl?titleEl.textContent.trim():'';
-    if(S.wsLastIndex!=null && S.wsQuestions[S.wsLastIndex]){
-      var q=S.wsQuestions[S.wsLastIndex];
-      if(!domTitle || normText(domTitle)===normText(q.title)){
-        if(q.correctTexts && q.correctTexts.length) return {texts:q.correctTexts, source:'ws'};
-        if(q.correctIdx>=0 && q.choices[q.correctIdx]) return {texts:[q.choices[q.correctIdx].trim()], source:'ws-idx'};
-      }
-    }
-    if(S.blocks.length && S.currentIndex>=0 && S.blocks[S.currentIndex]){
-      var b=S.blocks[S.currentIndex];
-      var arr=b.choices.filter(function(c){return c.correct;}).map(function(c){return c.answer.trim();});
-      if(arr.length) return {texts:arr, source:'blocks'};
-    }
     var nt=normText(domTitle);
     if(nt){
+      /* 1) 個別問題ペイロード（最新優先・タイトル照合） */
+      if(S.wsLastIndex!=null&&S.wsQuestions[S.wsLastIndex]){
+        var q0=S.wsQuestions[S.wsLastIndex];
+        if(titleMatch(domTitle,q0.title)&&(q0.correctTexts.length||q0.correctIndices.length))
+          return mkInfo(q0.correctTexts,q0.correctIndices,'ws');
+      }
       for(var k in S.wsQuestions){
-        var qq=S.wsQuestions[k];
-        if(qq && normText(qq.title)===nt && qq.correctTexts && qq.correctTexts.length){
-          return {texts:qq.correctTexts, source:'ws-title'};
+        var q=S.wsQuestions[k];
+        if(q&&titleMatch(domTitle,q.title)&&(q.correctTexts.length||q.correctIndices.length))
+          return mkInfo(q.correctTexts,q.correctIndices,'ws-title');
+      }
+      /* 2) 最初に取得した問題一覧とのタイトル照合 */
+      for(var i=0;i<S.blocks.length;i++){
+        if(titleMatch(domTitle,S.blocks[i].question)){
+          var bi=blockInfo(S.blocks[i],'blocks');
+          if(bi){S.currentIndex=i;return bi;}
         }
+      }
+    }else{
+      /* 画面タイトルが取れない場合のみ最新データで代替 */
+      if(S.wsLastIndex!=null&&S.wsQuestions[S.wsLastIndex]){
+        var q1=S.wsQuestions[S.wsLastIndex];
+        if(q1.correctTexts.length||q1.correctIndices.length)
+          return mkInfo(q1.correctTexts,q1.correctIndices,'ws-last');
+      }
+      if(S.blocks.length&&S.currentIndex>=0&&S.blocks[S.currentIndex]){
+        var b1=blockInfo(S.blocks[S.currentIndex],'blocks-last');
+        if(b1)return b1;
       }
     }
     return null;
@@ -523,29 +559,41 @@
     if(S.autoAnswerLastKey===key) return false;
 
     var info=getCurrentCorrectTexts();
-    LOG('autoAnswerOnce: domType='+domType+' title='+domTitle.slice(0,24)+' info='+(info?JSON.stringify(info.texts):'null'));
+    LOG('autoAnswerOnce: domType='+domType+' title='+domTitle.slice(0,24)+
+        ' info='+(info?JSON.stringify(info.texts)+' src='+info.source:'null')+
+        ' blocks='+S.blocks.length+' wsQ='+Object.keys(S.wsQuestions).length);
 
     if(domType==='quiz'||domType==='true_false'||domType==='multi_select'){
       if(!info) return false;
       var btns=$$('[data-functional-selector^="answer-"]');
       if(!btns.length) return false;
-      var clicked=false;
+      var isMulti=domType==='multi_select';
+      var isTF=domType==='true_false';
+      var clicked=0;
       for(var i=0;i<btns.length;i++){
         var btn=btns[i];
         var textEl=btn.querySelector('[data-functional-selector^="question-choice-text-"]');
-        if(!textEl) continue;
-        var txt=textEl.textContent.trim();
-        var match=info.texts.some(function(t){return normText(t)===normText(txt);});
+        var txt=textEl?textEl.textContent.trim():'';
+        var match=info.texts.some(function(t){
+          if(isTF){var a=tfNorm(t),b=tfNorm(txt);return a!==''&&a===b;}
+          var na=normText(t),nb=normText(txt);return na!==''&&na===nb;
+        });
         if(match){
-          reactClick(btn);
-          toast('自動回答: '+txt,'ok');
+          reactClick(btn);clicked++;
           LOG('  -> clicked', txt);
-          clicked=true;
-          break;
+          if(!isMulti)break;
+        }
+      }
+      /* テキストが一致しない（画像選択肢等）場合は正解インデックスで押下 */
+      if(!clicked&&info.indices.length){
+        for(var j=0;j<info.indices.length;j++){
+          var b2=getChoiceButton(info.indices[j]);
+          if(b2){reactClick(b2);clicked++;LOG('  -> clicked by index',info.indices[j]);if(!isMulti)break;}
         }
       }
       if(clicked){
-        if(domType==='multi_select'){
+        toast(isMulti?'自動回答: '+clicked+'件選択':'自動回答','ok');
+        if(isMulti){
           setTimeout(function(){
             if(!S.autoAnswerOn||S.inst!==INST) return;
             var b=$('[data-functional-selector="multi-select-submit-button"]');
@@ -576,7 +624,7 @@
       });
       return true;
     } else if(domType==='slider'){
-      if(!info) return false;
+      if(!info||!info.texts.length) return false;
       var meta=getSliderMeta();
       if(!meta) return false;
       var sv=info.texts[0].match(/-?\d+(\.\d+)?/);
@@ -596,7 +644,7 @@
       },300);
       return true;
     } else if(domType==='open_ended'){
-      if(!info) return false;
+      if(!info||!info.texts.length) return false;
       var inp=$('[data-functional-selector="text-answer-input"]');
       if(!inp) return false;
       var txt=info.texts[0].replace(/^(ANSWERS?|ANS)\s*[:：]\s*/i,'').trim();
@@ -624,7 +672,7 @@
     }, getAnswerDelayMs());
   }
 
-  /* ---- Island 3: Auto Charge（スコープ限定Observer＋検出時のみインタラクト） ---- */
+  /* ---- Island 3: Auto Charge（存在する間ずっと長押し） ---- */
   var isChg=makeIsland();
   var rChg=makeRow();
   rChg.appendChild(makeLabel('Auto Charge'));
@@ -640,7 +688,7 @@
   rPress.appendChild(makeLabel('長押し実行'));
   var swPress=makeSwitch(true,function(on){
     S.chargePressEnabled=on;
-    if(!on)releaseCharge(); /* 押下中なら即解放 */
+    if(!on)releaseCharge();
     refreshChargeInfo();
   });
   rPress.appendChild(swPress);
@@ -653,16 +701,13 @@
   root.appendChild(isChg);
 
   var lastChargeCount=-1;
+  var lastChargeInfo='';
   function refreshChargeInfo(){
-    chargeInfo.textContent='action-button 検出: '+(lastChargeCount<0?'-':String(lastChargeCount))+(S.chargePressEnabled?'':'（検出のみ）');
-  }
-  function setChargeCount(n){
-    if(n===lastChargeCount)return; /* 変化時のみDOM書込み */
-    lastChargeCount=n;
-    refreshChargeInfo();
+    var n=lastChargeCount<0?'-':String(lastChargeCount);
+    var s='action-button 検出: '+n+(S.chargePressEnabled?(S.chargeHeldEl?'（長押し中）':''):'（検出のみ）');
+    if(s!==lastChargeInfo){lastChargeInfo=s;chargeInfo.textContent=s;}
   }
 
-  /* 押下/解放ハンドラを React props から探す（reactClick と同系統の手法） */
   function findPressHandlers(el){
     var cur=el;
     while(cur){
@@ -681,7 +726,6 @@
     }
     return null;
   }
-  /* 合成ポインタでは setPointerCapture が例外になるため、押下中だけ無効化 */
   function patchPointerCapture(el){
     var saved={};
     ['setPointerCapture','releasePointerCapture'].forEach(function(m){
@@ -698,60 +742,62 @@
     };
   }
   function releaseCharge(){
-    if(S.autoChargePressTimer){clearTimeout(S.autoChargePressTimer);S.autoChargePressTimer=null;}
     var rel=S.chargeRelease;S.chargeRelease=null;
-    S.chargeBusy=false;S.chargeTarget=null;
+    S.chargeHeldEl=null;
     if(rel)rel();
   }
-  function longPress(el,ms){
-    if(S.chargeBusy)return; /* 多重押下禁止 */
-    S.chargeBusy=true;S.chargeTarget=el;S.lastChargeAt=Date.now();
+  /* 押下を開始し、解放はボタン消失・OFF・cleanup 時のみ行う */
+  function holdPress(el){
+    if(!el||S.chargeHeldEl===el)return;
+    if(S.chargeHeldEl)releaseCharge();
     var h=findPressHandlers(el);
     var unpatch=patchPointerCapture(el);
     var done=false;
+    S.chargeHeldEl=el;
     S.chargeRelease=function(){
       if(done)return;done=true;
       try{
         if(h&&h.up){h.up(pressEvent(el,false));}
         else{
-          /* props に解放が無い場合は document までバブリングさせて確実に届ける */
           var targets=el.isConnected?[el,document]:[document];
           targets.forEach(function(t){
             try{t.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,view:window,pointerId:1,pointerType:'mouse',isPrimary:true,button:0,buttons:0}));}catch(_){}
             try{t.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,view:window,button:0,buttons:0}));}catch(_){}
           });
         }
-      }catch(e){LOG('release error:',e.message);}
+      }catch(e){LOG('charge release error:',e.message);}
       unpatch();
-      LOG('longPress end');
+      LOG('charge hold end');
     };
     try{
-      LOG('longPress on',el,'props='+(h?'yes':'no'));
+      LOG('charge hold start',el,'props='+(h?'yes':'no'));
       if(h){h.down(pressEvent(el,true));}
       else{
         el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,view:window,pointerId:1,pointerType:'mouse',isPrimary:true,button:0,buttons:1}));
         el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,view:window,button:0,buttons:1}));
       }
-    }catch(e){LOG('press down error:',e.message);}
-    S.autoChargePressTimer=setTimeout(releaseCharge,ms);
+    }catch(e){LOG('charge hold error:',e.message);}
   }
 
   function scanActionButtons(){
     if(!S.autoChargeOn||S.inst!==INST)return;
     var btns=$$('[data-functional-selector="action-button"]');
-    setChargeCount(btns.length);
-    if(!S.chargePressEnabled||S.chargeBusy)return;
-    if(Date.now()-S.lastChargeAt<1200)return; /* 再マウント連打対策 */
-    for(var i=0;i<btns.length;i++){
-      var el=btns[i];
-      if(S.chargedEls.has(el))continue;
-      S.chargedEls.add(el);
-      longPress(el,400);
-      break; /* 1スキャン1件のみ */
+    lastChargeCount=btns.length;
+    if(!S.chargePressEnabled){
+      if(S.chargeHeldEl)releaseCharge();
+      refreshChargeInfo();
+      return;
     }
+    var held=S.chargeHeldEl;
+    if(held){
+      /* 存在し続けている間は解放しない（ずっと長押し） */
+      if(held.isConnected&&btns.indexOf(held)>-1&&!held.disabled){refreshChargeInfo();return;}
+      releaseCharge();
+    }
+    if(btns.length)holdPress(btns[0]);
+    refreshChargeInfo();
   }
 
-  /* 150msデバウンスで変異連発を1回のスキャンに合体 */
   function scheduleChargeScan(){
     if(S.autoChargeScanTimer)return;
     S.autoChargeScanTimer=setTimeout(function(){
@@ -761,14 +807,22 @@
   }
   function onChargeMutations(muts){
     if(!S.autoChargeOn||S.inst!==INST)return;
+    var held=S.chargeHeldEl;
     for(var i=0;i<muts.length;i++){
       var m=muts[i];
-      if(root.contains(m.target))continue; /* 自UI由来は除外（フィードバック遮断） */
+      if(root.contains(m.target))continue;
+      /* 保持中ボタン（またはその祖先）の除去を検出 */
+      if(held&&m.removedNodes){
+        for(var r=0;r<m.removedNodes.length;r++){
+          var rn=m.removedNodes[r];
+          if(rn.nodeType!==1)continue;
+          if(rn===held||(rn.contains&&rn.contains(held))){scheduleChargeScan();return;}
+        }
+      }
       var added=m.addedNodes;
       for(var j=0;j<added.length;j++){
         var n=added[j];
         if(n.nodeType!==1)continue;
-        /* 追加された部分木だけを検査。全DOMスキャンはしない */
         if((n.matches&&n.matches('[data-functional-selector="action-button"]'))||
            (n.querySelector&&n.querySelector('[data-functional-selector="action-button"]'))){
           scheduleChargeScan();
@@ -779,12 +833,12 @@
   }
   function startAutoCharge(){
     if(S.autoChargeObserver||S.autoChargeTimer)return;
-    LOG('startAutoCharge (scoped observer)');
+    LOG('startAutoCharge (hold while present)');
     scanActionButtons();
     S.autoChargeObserver=new MutationObserver(onChargeMutations);
     S.autoChargeObserver.observe(document.body,{childList:true,subtree:true});
-    /* 保険: 属性変化でボタンが可視化されるケースの取りこぼし防止（毎秒0.5回・軽量） */
-    S.autoChargeTimer=setInterval(scanActionButtons,2000);
+    /* 保険: 属性変化（disabled 等）の取りこぼし防止 */
+    S.autoChargeTimer=setInterval(scanActionButtons,1000);
   }
   function stopAutoCharge(){
     LOG('stopAutoCharge');
@@ -792,7 +846,7 @@
     if(S.autoChargeTimer){clearInterval(S.autoChargeTimer);S.autoChargeTimer=null;}
     if(S.autoChargeScanTimer){clearTimeout(S.autoChargeScanTimer);S.autoChargeScanTimer=null;}
     releaseCharge();
-    lastChargeCount=-1;
+    lastChargeCount=-1;lastChargeInfo='';
     chargeInfo.textContent='action-button 検出: -';
   }
 
@@ -800,7 +854,7 @@
   window.__xmiIOLRRUI=root;
   if(typeof window.xmiIOL.onCleanup==='function'){
     window.xmiIOL.onCleanup(function(){
-      if(S.inst!==INST)return; /* 旧インスタンスのコールバックは何もしない */
+      if(S.inst!==INST)return;
       LOG('cleanup');
       try{
         S.autoAnswerOn=false;

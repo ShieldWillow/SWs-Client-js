@@ -34,6 +34,21 @@
 
   var WORKER_CHAT_URL='https://xmiiol.shieldwillow.workers.dev/chat';
 
+  // ===== 3モード対応: ゲームモード検出 =====
+  function detectGameMode(){
+    if($('[data-functional-selector="theme-wrapper-paintWar"]'))return'color_kingdom';
+    if($('[data-functional-selector="theme-wrapper-walking"]')||
+       $('[data-functional-selector="walking-question-page"]'))return'robot_run';
+    return'normal';
+  }
+
+  // ===== 3モード対応: 選択肢番号(0-based)から回答ボタンを逆引き =====
+  function getChoiceButton(idx){
+    var t=$('[data-functional-selector="question-choice-text-'+idx+'"]');
+    if(!t)return null;
+    return t.closest('button[data-functional-selector^="answer-"]');
+  }
+
   function detect(){
     if($('[data-functional-selector^="draggable-jumble-card-"]'))return'jumble';
     if($('[data-functional-selector="text-answer-input"]'))return'open_ended';
@@ -200,7 +215,8 @@
     lastQuizIdx:null,lastMultiPicks:null,lastOpenEndedText:null,
     lastSliderTarget:null,lastSliderActual:null,lastJumbleTarget:null,
     lastModel:null,lastKeySlot:null,lastResponseType:null,lastTypeInferred:null,
-    lastErrorMsg:null,lastHttpStatus:null,reqCount:0,dedupeHits:0,lastReqKey:null
+    lastErrorMsg:null,lastHttpStatus:null,reqCount:0,dedupeHits:0,lastReqKey:null,
+    lastGameMode:null
   });
 
   var root=document.createElement('div');
@@ -268,7 +284,6 @@
     return {el:wrap,input:input,update:function(v){input.value=String(v);updateFill();}};
   }
 
-  // アイランド: 自動回答
   var isAuto=island();
   var rAuto=rowLabel('自動回答');
   var swAuto=glassSwitch(aiState.auto,function(v){aiState.auto=v;});
@@ -276,7 +291,6 @@
   isAuto.appendChild(rAuto);
   root.appendChild(isAuto);
 
-  // アイランド: 遅延
   var isDelay=island();
   var rDelay=rowLabel('遅延（秒）');
   isDelay.appendChild(rDelay);
@@ -294,7 +308,6 @@
   isDelay.appendChild(delayHint);
   root.appendChild(isDelay);
 
-  // アイランド: 精度
   var isAcc=island();
   var rAcc=rowLabel('回答精度');
   var accVal=document.createElement('span');
@@ -309,7 +322,6 @@
   isAcc.appendChild(accRow);
   root.appendChild(isAcc);
 
-  // アイランド: 状態
   var isStatus=island();
   var ansStatus=document.createElement('div');
   ansStatus.style.cssText='font-size:11px;color:'+COL.accent+';letter-spacing:0.03em;font-weight:bold;';
@@ -321,7 +333,6 @@
   renderAns('待機中','AI回答: (待機中)');
   root.appendChild(isStatus);
 
-  // アイランド: パラメータ
   var isInfo=island();
   var infoTitle=document.createElement('div');
   infoTitle.textContent='入力パラメータ';
@@ -333,7 +344,6 @@
   isInfo.appendChild(infoPanel);
   root.appendChild(isInfo);
 
-  // アイランド: Worker / MCP 確認用情報
   var isMcp=island();
   var mcpTitle=document.createElement('div');
   mcpTitle.textContent='Worker / MCP 確認用情報';
@@ -347,6 +357,8 @@
 
   function refreshInfoPanel(){
     var t=detect();var lines=[];
+    aiState.lastGameMode=detectGameMode();
+    lines.push('game_mode: '+aiState.lastGameMode);
     try{
       if(t==='slider'){
         var m=getSliderMeta();var inp=getRangeInput();
@@ -648,18 +660,23 @@
     setTimeout(function(){
       if(aiState.lastQ!==capturedKey)return;
       var domType=detect();
+      var gameMode=detectGameMode();
+
       if(domType==='quiz'||domType==='true_false'){
         var a=ansText.match(/ans([1-9]\d*)/i);
         if(a){
           var idx=Number(a[1])-1;
-          var el=$('[data-functional-selector="answer-'+idx+'"]');
+          // ===== 3モード対応: question-choice-text-{idx} からボタンを逆引き =====
+          var el=getChoiceButton(idx);
           if(el){
             aiState.lastQuizIdx=idx+1;
             reactClick(el);
             var textEl=$('[data-functional-selector="question-choice-text-'+idx+'"]');
             var txt=textEl?(': '+textEl.textContent.trim()):'';
-            aiToast('選択肢 '+(idx+1)+txt+' を選択しました',true);
-            renderAns('回答送信済み','選択: '+(idx+1)+txt);
+            aiToast('['+gameMode+'] 選択肢 '+(idx+1)+txt+' を選択しました',true);
+            renderAns('回答送信済み','選択: '+(idx+1)+txt+'\n(game_mode: '+gameMode+')');
+          }else{
+            aiToast('ボタンが見つかりません (idx='+idx+', mode='+gameMode+')',false);
           }
         }
       }else if(domType==='multi_select'){
@@ -667,7 +684,8 @@
         var uniq=Array.from(new Set(hits));
         if(uniq.length){
           aiState.lastMultiPicks=uniq.slice();
-          uniq.forEach(function(n){var el=$('[data-functional-selector="answer-'+(n-1)+'"]');if(el)multiSelectOne(el)});
+          // ===== 3モード対応: question-choice-text-{n-1} からボタンを逆引き =====
+          uniq.forEach(function(n){var el=getChoiceButton(n-1);if(el)multiSelectOne(el)});
           setTimeout(function(){
             var b=$('[data-functional-selector="multi-select-submit-button"]');
             if(b){reactClick(b);aiToast('複数選択を送信しました（'+uniq.join(', ')+'）',true);renderAns('回答送信済み','選択: '+uniq.join(', '))}

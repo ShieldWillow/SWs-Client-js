@@ -10,7 +10,7 @@
   // ==========================================
   // 設定エリア
   // ==========================================
-  var DISPLAY_NAME = 'DISPLAY_NAME';  // 表示名のデフォルト（この文字列が基準）
+  var DISPLAY_NAME = 'DISPLAY_NAME';  // 表示名のデフォルト
   var UPDATE_INTERVAL_MS = 16;        // 実行間隔
   var ORIGINAL_NAME = '';             // WSから自動取得
 
@@ -19,6 +19,8 @@
   var isInitialized = false;
   var wsHandler = null;
   var wsRetryTimer = null;
+  var nicknameObserver = null;
+  var observerActive = false;
 
   // ==========================================
   // フォント
@@ -38,15 +40,13 @@
 
   // ==========================================
   // 表示名の永続化
-  // デフォルトは常に DISPLAY_NAME（'DISPLAY_NAME'）。
-  // localStorage は「オーバーレイで変更した値」のみ保持する。
   // ==========================================
   function loadDisplayName() {
     try {
       var v = localStorage.getItem(STORAGE_KEY);
       if (typeof v === 'string' && v.length > 0) return v;
     } catch (e) {}
-    return DISPLAY_NAME; // 未保存ならデフォルト 'DISPLAY_NAME'
+    return DISPLAY_NAME;
   }
 
   function saveDisplayName() {
@@ -63,7 +63,6 @@
 
   // ==========================================
   // WebSocket から playerName を取得
-  // 実データ: [{ channel:'/service/player', data:{ id:14, content:'{"playerName":"ww",...}' } }]
   // ==========================================
   function extractPlayerName(type, ws, data) {
     if (type !== 'message') return null;
@@ -108,7 +107,7 @@
     if (!name) return;
     if (name === ORIGINAL_NAME) return;
     ORIGINAL_NAME = name;
-    syncNames();
+    if (observerActive) syncNames();
     updateInfo();
   }
 
@@ -149,29 +148,76 @@
   }
 
   // ==========================================
-  // 同期ロジック
+  // shadow-text コンポーネントの同期
   // ==========================================
-  function syncNames() {
+  function normalizeText(el) {
+    return (el.textContent || '').replace(/\u200b/g, '').trim();
+  }
+
+  function replaceShadowTextComponent(root) {
+    // root は shadow-text のルート要素（data-functional-selector="nickname" の親）
+    var nicknameEl = root.querySelector('[data-functional-selector="nickname"]');
+    if (!nicknameEl) return;
+
+    // HiddenText / Text / Shadow をクラス名の部分一致で取得
+    var hiddenEls = root.querySelectorAll('[class*="shadow-text__HiddenText"]');
+    var shadowEls = root.querySelectorAll('[class*="shadow-text__Shadow"]');
+    var textEls = root.querySelectorAll('[class*="shadow-text__Text"]');
+
+    // HiddenText: ORIGINAL_NAME なら DISPLAY_NAME に
+    for (var i = 0; i < hiddenEls.length; i++) {
+      var h = hiddenEls[i];
+      if (normalizeText(h) === ORIGINAL_NAME) {
+        h.textContent = DISPLAY_NAME;
+      }
+    }
+
+    // Shadow: ORIGINAL_NAME なら DISPLAY_NAME に
+    for (var j = 0; j < shadowEls.length; j++) {
+      var s = shadowEls[j];
+      if (normalizeText(s) === ORIGINAL_NAME) {
+        s.textContent = DISPLAY_NAME;
+      }
+    }
+
+    // Text (nickname): ORIGINAL_NAME なら DISPLAY_NAME に
+    for (var k = 0; k < textEls.length; k++) {
+      var t = textEls[k];
+      var txt = normalizeText(t);
+      if (txt === ORIGINAL_NAME) {
+        t.textContent = DISPLAY_NAME;
+      } else if (txt !== DISPLAY_NAME && txt.indexOf(ORIGINAL_NAME) !== -1) {
+        t.textContent = DISPLAY_NAME;
+      }
+    }
+  }
+
+  function syncShadowText() {
     if (!ORIGINAL_NAME || !DISPLAY_NAME) return;
     if (ORIGINAL_NAME === DISPLAY_NAME) return;
 
-    // --- 1. DOM のニックネーム同期（すべての nickname 要素が対象） ---
-    try {
-      var domNicks = document.querySelectorAll('[data-functional-selector="nickname"]');
-      for (var n = 0; n < domNicks.length; n++) {
-        var domNick = domNicks[n];
-        var txt = domNick.textContent.trim();
+    var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
+    for (var i = 0; i < nickEls.length; i++) {
+      var nick = nickEls[i];
+      // shadow-text のルートを探す（nickname の親で class に shadow-text を含むもの）
+      var root = nick.parentElement;
+      while (root && !/shadow-text/.test(root.className || '')) {
+        root = root.parentElement;
+      }
+      if (root) {
+        replaceShadowTextComponent(root);
+      } else {
+        // フォールバック: nickname 単体を書き換え
+        var txt = normalizeText(nick);
         if (txt === ORIGINAL_NAME) {
-          domNick.textContent = DISPLAY_NAME;
+          nick.textContent = DISPLAY_NAME;
         } else if (txt !== DISPLAY_NAME && txt.indexOf(ORIGINAL_NAME) !== -1) {
-          domNick.textContent = DISPLAY_NAME;
+          nick.textContent = DISPLAY_NAME;
         }
       }
-    } catch (e) {
-      console.warn('[NameOverride] DOM update failed:', e);
     }
 
-    // --- 2. PIXI ステージ上のテキストノード書き換え ---
+    // PIXI ステージ上のテキストノード
     var app = window.__PIXI_APP__;
     if (!app || !app.stage) return;
 
@@ -189,8 +235,8 @@
       }
 
       if (node.children && Array.isArray(node.children)) {
-        for (var i = 0; i < node.children.length; i++) {
-          traverseAndReplace(node.children[i]);
+        for (var c = 0; c < node.children.length; c++) {
+          traverseAndReplace(node.children[c]);
         }
       }
     }
@@ -198,10 +244,93 @@
     traverseAndReplace(app.stage);
   }
 
+  // ==========================================
+  // MutationObserver
+  // ==========================================
+  function startObserver() {
+    if (nicknameObserver) return;
+    observerActive = true;
+    nicknameObserver = new MutationObserver(function () {
+      if (!observerActive) return;
+      syncShadowText();
+    });
+    nicknameObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true
+    });
+  }
+
+  function stopObserver() {
+    observerActive = false;
+    if (nicknameObserver) {
+      nicknameObserver.disconnect();
+      nicknameObserver = null;
+    }
+  }
+
+  // ==========================================
+  // 元に戻す（ORIGINAL_NAME に戻す）
+  // ==========================================
+  function revertToOriginal() {
+    if (!ORIGINAL_NAME) return;
+
+    var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
+    for (var i = 0; i < nickEls.length; i++) {
+      var nick = nickEls[i];
+      var root = nick.parentElement;
+      while (root && !/shadow-text/.test(root.className || '')) {
+        root = root.parentElement;
+      }
+      if (root) {
+        var hiddenEls = root.querySelectorAll('[class*="shadow-text__HiddenText"]');
+        var shadowEls = root.querySelectorAll('[class*="shadow-text__Shadow"]');
+        var textEls = root.querySelectorAll('[class*="shadow-text__Text"]');
+
+        for (var a = 0; a < hiddenEls.length; a++) {
+          if (normalizeText(hiddenEls[a]) === DISPLAY_NAME) hiddenEls[a].textContent = ORIGINAL_NAME;
+        }
+        for (var b = 0; b < shadowEls.length; b++) {
+          if (normalizeText(shadowEls[b]) === DISPLAY_NAME) shadowEls[b].textContent = ORIGINAL_NAME;
+        }
+        for (var c = 0; c < textEls.length; c++) {
+          if (normalizeText(textEls[c]) === DISPLAY_NAME) textEls[c].textContent = ORIGINAL_NAME;
+        }
+      } else {
+        if (normalizeText(nick) === DISPLAY_NAME) nick.textContent = ORIGINAL_NAME;
+      }
+    }
+
+    // PIXI ステージ上のテキストノードも戻す
+    var app = window.__PIXI_APP__;
+    if (app && app.stage) {
+      (function traverseAndRevert(node) {
+        if (!node) return;
+        if (typeof node.text === 'string' && node.text === DISPLAY_NAME) {
+          node.text = ORIGINAL_NAME;
+          if (node._textureID !== undefined) node._textureID = -1;
+          if (node._transformID !== undefined) node._transformID = -1;
+          if (node.dirty !== undefined) node.dirty = true;
+          if (typeof node.updateText === 'function') {
+            try { node.updateText(); } catch (e) {}
+          }
+        }
+        if (node.children && Array.isArray(node.children)) {
+          for (var i = 0; i < node.children.length; i++) {
+            traverseAndRevert(node.children[i]);
+          }
+        }
+      })(app.stage);
+    }
+  }
+
+  // ==========================================
+  // タイマー同期（Observer が動いていないときの補助）
+  // ==========================================
   function startSync() {
     if (intervalId) return;
-    syncNames();
-    intervalId = setInterval(syncNames, UPDATE_INTERVAL_MS);
+    syncShadowText();
+    intervalId = setInterval(syncShadowText, UPDATE_INTERVAL_MS);
     isInitialized = true;
   }
 
@@ -214,7 +343,7 @@
   }
 
   // ==========================================
-  // UI 構築（アイランド式・ガラスモーフィズム）
+  // UI 構築
   // ==========================================
   var panel = window.xmiIOL.addTab('name-override', 'Name Override');
   panel.style.cssText = [
@@ -388,28 +517,16 @@
 
   var rowStatus = makeRow();
   rowStatus.appendChild(makeLabel('状態'));
-  var statusEl = makeStatus(isInitialized ? '実行中' : '停止中');
+  var statusEl = makeStatus('停止中');
   rowStatus.appendChild(statusEl);
   islandControl.appendChild(rowStatus);
 
   var btnApply = makeButton('適用', true);
   islandControl.appendChild(btnApply);
 
-  // 均等固定幅のボタン行（可変しない）
-  var rowBtns = document.createElement('div');
-  rowBtns.style.cssText = [
-    'display:grid',
-    'grid-template-columns:1fr 1fr',
-    'gap:8px',
-    'min-width:0'
-  ].join(';');
-  var btnStart = makeButton('開始');
-  var btnStop = makeButton('停止');
-  btnStart.style.width = '100%';
-  btnStop.style.width = '100%';
-  rowBtns.appendChild(btnStart);
-  rowBtns.appendChild(btnStop);
-  islandControl.appendChild(rowBtns);
+  var btnRevert = makeButton('元に戻す', true);
+  btnRevert.style.color = '#991b1b';
+  islandControl.appendChild(btnRevert);
 
   panel.appendChild(islandControl);
 
@@ -444,6 +561,7 @@
     infoCard.textContent =
       '元の名前: ' + (ORIGINAL_NAME || '(WS待機中)') + '\n' +
       '表示名: ' + (DISPLAY_NAME || '(未設定)') + '\n' +
+      'Observer: ' + (observerActive ? '作動中' : '停止中') + '\n' +
       '実行間隔: ' + UPDATE_INTERVAL_MS + 'ms';
   }
   updateInfo();
@@ -459,45 +577,35 @@
     }
     DISPLAY_NAME = d;
     saveDisplayName();
-    if (isInitialized) {
-      stopSync();
+    startObserver();
+    syncShadowText();
+    if (!isInitialized) {
       startSync();
-    } else {
-      syncNames();
     }
-    statusEl.textContent = isInitialized ? '実行中' : '適用済み（停止中）';
+    statusEl.textContent = '実行中（Observer作動）';
     updateInfo();
   });
 
-  btnStart.addEventListener('click', function () {
-    if (!DISPLAY_NAME) {
-      statusEl.textContent = '表示名を設定してください';
-      return;
-    }
-    if (!ORIGINAL_NAME) {
-      statusEl.textContent = '元の名前をWSから取得中...';
-    }
-    startSync();
-    statusEl.textContent = '実行中';
-  });
-
-  btnStop.addEventListener('click', function () {
+  btnRevert.addEventListener('click', function () {
+    stopObserver();
     stopSync();
-    statusEl.textContent = '停止中';
+    revertToOriginal();
+    statusEl.textContent = '停止中（元に戻しました）';
+    updateInfo();
   });
 
   // ==========================================
   // 初期化
   // ==========================================
   function init() {
-    if (isInitialized) return;
     registerWsHandler();
     if (!window.__xmiIOLAvatar) {
       setTimeout(init, 500);
       return;
     }
-    startSync();
-    statusEl.textContent = '実行中';
+    // 初期状態では停止（Observer も停止）
+    statusEl.textContent = '停止中';
+    updateInfo();
   }
 
   if (document.readyState === 'complete' || document.readyState === 'interactive') {
@@ -511,6 +619,7 @@
   // ==========================================
   function cleanup() {
     stopSync();
+    stopObserver();
     unregisterWsHandler();
   }
 
@@ -528,11 +637,12 @@
   // 公開API
   // ==========================================
   window.__xmiIOLNameOverride = {
-    syncNames: syncNames,
-    start: startSync,
-    stop: stopSync,
+    syncNames: syncShadowText,
+    start: function () { startObserver(); startSync(); },
+    stop: function () { stopObserver(); stopSync(); },
+    revert: revertToOriginal,
     getConfig: function () {
-      return { original: ORIGINAL_NAME, display: DISPLAY_NAME };
+      return { original: ORIGINAL_NAME, display: DISPLAY_NAME, observer: observerActive };
     },
     setDisplay: function (d) {
       if (typeof d === 'string' && d) {

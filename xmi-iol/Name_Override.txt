@@ -155,9 +155,11 @@
     if (!ORIGINAL_NAME || !DISPLAY_NAME) return;
     if (ORIGINAL_NAME === DISPLAY_NAME) return;
 
+    // --- 1. DOM のニックネーム同期（すべての nickname 要素が対象） ---
     try {
-      var domNick = document.querySelector('[data-functional-selector="nickname"]');
-      if (domNick) {
+      var domNicks = document.querySelectorAll('[data-functional-selector="nickname"]');
+      for (var n = 0; n < domNicks.length; n++) {
+        var domNick = domNicks[n];
         var txt = domNick.textContent.trim();
         if (txt === ORIGINAL_NAME) {
           domNick.textContent = DISPLAY_NAME;
@@ -169,6 +171,7 @@
       console.warn('[NameOverride] DOM update failed:', e);
     }
 
+    // --- 2. PIXI ステージ上のテキストノード書き換え ---
     var app = window.__PIXI_APP__;
     if (!app || !app.stage) return;
 

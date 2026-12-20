@@ -31,6 +31,7 @@
 
   var currentAnimCss = '';
   var currentAnimProfileName = '';
+  var currentAnimProfileLabel = '';
   var currentAnimVars = {};
   var currentPixiTint = null;
   var currentAnimSplit = false;
@@ -124,7 +125,6 @@
     if (!name) return;
     if (name === ORIGINAL_NAME) return;
     ORIGINAL_NAME = name;
-    // Observer 非作動でも、名前取得時点で一度反映する
     withApplyGuard(function () { syncShadowText(); });
     updateInfo();
   }
@@ -194,7 +194,7 @@
     if (txt === ORIGINAL_NAME || marked) {
       el.textContent = DISPLAY_NAME;
       el.setAttribute(MARK_ATTR, '1');
-      el.removeAttribute(SPLIT_ATTR); // 再分割を許可
+      el.removeAttribute(SPLIT_ATTR);
       return;
     }
     if (ORIGINAL_NAME && txt.indexOf(ORIGINAL_NAME) !== -1) {
@@ -233,7 +233,6 @@
     return root || nickEl.parentElement;
   }
 
-  // 汎用文字分割
   function splitChars(el) {
     if (!el) return;
     if (el.getAttribute(SPLIT_ATTR) === '1') return;
@@ -401,12 +400,13 @@
     return lines.join('\n');
   }
 
-  function applyAnimCss(css, profileName, vars, pixiTint, split) {
+  function applyAnimCss(css, profileKey, profileLabel, vars, pixiTint, split) {
     var wasSplit = currentAnimSplit;
     var willSplit = split === true;
 
     currentAnimCss = css || '';
-    currentAnimProfileName = profileName || '';
+    currentAnimProfileName = profileKey || '';
+    currentAnimProfileLabel = profileLabel || profileKey || '';
     currentAnimVars = vars || {};
     currentPixiTint = (pixiTint !== undefined && pixiTint !== null && pixiTint !== '')
       ? pixiTint : null;
@@ -424,6 +424,7 @@
   function clearAnimCss() {
     currentAnimCss = '';
     currentAnimProfileName = '';
+    currentAnimProfileLabel = '';
     currentAnimVars = {};
     currentPixiTint = null;
     currentAnimSplit = false;
@@ -526,29 +527,30 @@
     });
   }
 
-  function applyAnimProfile(profileName) {
+  function applyAnimProfile(profileKey) {
     return fetchAnimProfile().then(function (cfg) {
       var css = '';
-      var name = profileName || cfg.default || 'css';
+      var key = profileKey || cfg.default || '';
       var vars = (cfg.vars && typeof cfg.vars === 'object') ? cfg.vars : {};
       var split = (cfg.split === true || cfg.split === 'true');
       var pixiTint = (cfg.pixiTint !== undefined) ? cfg.pixiTint : null;
+      var label = key;
 
       if (cfg.profiles && typeof cfg.profiles === 'object') {
-        var key = profileName || cfg.default || Object.keys(cfg.profiles)[0];
-        if (key && cfg.profiles[key]) {
-          var entry = cfg.profiles[key];
+        if (!key) key = Object.keys(cfg.profiles)[0];
+        var entry = key ? cfg.profiles[key] : null;
+        if (entry) {
           if (typeof entry === 'string') {
             css = entry;
-          } else if (entry && typeof entry === 'object') {
+          } else if (typeof entry === 'object') {
             css = entry.css || '';
+            if (entry.label) label = String(entry.label);
             if (entry.vars && typeof entry.vars === 'object') {
               vars = Object.assign({}, vars, entry.vars);
             }
             if (entry.split === true || entry.split === 'true') split = true;
             if (entry.pixiTint !== undefined) pixiTint = entry.pixiTint;
           }
-          name = key;
         }
       } else if (cfg.css) {
         css = String(cfg.css);
@@ -556,10 +558,10 @@
 
       if (!css) {
         clearAnimCss();
-        return { applied: false, name: name };
+        return { applied: false, name: key, label: label };
       }
-      applyAnimCss(css, name, vars, pixiTint, split);
-      return { applied: true, name: name, split: split };
+      applyAnimCss(css, key, label, vars, pixiTint, split);
+      return { applied: true, name: key, label: label, split: split };
     }).catch(function (err) {
       console.warn('[NameOverride] anim profile load failed:', err);
       return { applied: false, error: String(err && err.message ? err.message : err) };
@@ -783,7 +785,7 @@
       '元の名前: ' + (ORIGINAL_NAME || '(WS待機中)') + '\n' +
       '表示名: ' + (DISPLAY_NAME || '(未設定)') + '\n' +
       'Observer: ' + (observerActive ? '作動中' : '停止中') + '\n' +
-      '装飾: ' + (currentAnimProfileName || 'なし') + (currentAnimCss ? '（適用中）' : '') + '\n' +
+      '装飾: ' + (currentAnimProfileLabel || currentAnimProfileName || 'なし') + (currentAnimCss ? '（適用中）' : '') + '\n' +
       '分割: ' + (currentAnimSplit ? '有効' : '無効') + '\n' +
       '実行間隔: ' + UPDATE_INTERVAL_MS + 'ms';
   }
@@ -804,9 +806,13 @@
       if (cfg.profiles && typeof cfg.profiles === 'object') {
         var keys = Object.keys(cfg.profiles);
         for (var i = 0; i < keys.length; i++) {
+          var k = keys[i];
+          var entry = cfg.profiles[k];
+          var label = k;
+          if (entry && typeof entry === 'object' && entry.label) label = String(entry.label);
           var opt = document.createElement('option');
-          opt.value = keys[i];
-          opt.textContent = keys[i];
+          opt.value = k;
+          opt.textContent = label;
           animSelect.appendChild(opt);
         }
       } else if (cfg.css) {
@@ -844,7 +850,9 @@
     saveAnimName(sel || null);
     if (sel) {
       applyAnimProfile(sel).then(function (r) {
-        if (r && r.applied) animStatus.textContent = '適用中: ' + r.name;
+        if (r && r.applied) {
+          animStatus.textContent = '適用中: ' + (r.label || r.name);
+        }
       });
     } else {
       clearAnimCss();
@@ -877,13 +885,12 @@
       return;
     }
 
-    // アニメーション選択時は自動で Observer を起動して即時反映
     if (!observerActive) startObserver();
     if (!isInitialized) startSync();
 
     applyAnimProfile(sel).then(function (r) {
       if (r && r.applied) {
-        animStatus.textContent = '適用中: ' + r.name;
+        animStatus.textContent = '適用中: ' + (r.label || r.name);
         statusEl.textContent = '実行中（Observer作動）';
       } else if (r && r.error) {
         animStatus.textContent = '適用失敗: ' + r.error;
@@ -904,29 +911,33 @@
     statusEl.textContent = '停止中';
     loadAnimProfilesOnce().then(function (cfg) {
       if (!cfg) return;
-      // 保存済みアニメーションがあれば復元
+
       var savedAnim = loadAnimName();
-      if (savedAnim) {
+      var targetAnim = savedAnim;
+
+      // 保存済みがなければ default（chill01）を使う
+      if (!targetAnim && cfg.default && cfg.profiles && cfg.profiles[cfg.default]) {
+        targetAnim = cfg.default;
+      }
+
+      if (targetAnim) {
         var exists = false;
         for (var i = 0; i < animSelect.options.length; i++) {
-          if (animSelect.options[i].value === savedAnim) { exists = true; break; }
+          if (animSelect.options[i].value === targetAnim) { exists = true; break; }
         }
         if (exists) {
-          animSelect.value = savedAnim;
-          // 保存状態を復元
+          animSelect.value = targetAnim;
           if (!observerActive) startObserver();
           if (!isInitialized) startSync();
           withApplyGuard(function () { syncShadowText(); });
-          applyAnimProfile(savedAnim).then(function (r) {
+          applyAnimProfile(targetAnim).then(function (r) {
             if (r && r.applied) {
-              animStatus.textContent = '復元: ' + r.name;
+              animStatus.textContent = (savedAnim ? '復元: ' : '既定: ') + (r.label || r.name);
               statusEl.textContent = '実行中（Observer作動）';
             }
+            updateInfo();
           });
         }
-      } else if (cfg.default && cfg.profiles && cfg.profiles[cfg.default]) {
-        // デフォルトがある場合も選択状態にしておく（自動適用はしない）
-        animSelect.value = cfg.default;
       }
       updateInfo();
     });
@@ -975,6 +986,7 @@
         observer: observerActive,
         animCss: currentAnimCss,
         animProfile: currentAnimProfileName,
+        animProfileLabel: currentAnimProfileLabel,
         split: currentAnimSplit
       };
     },

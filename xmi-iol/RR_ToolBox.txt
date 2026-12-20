@@ -27,7 +27,6 @@
   var S=window.__xmiIOLRRState||{};
   window.__xmiIOLRRState=S;
 
-  /* ===== 前インスタンスの防御的解放（多重注入・旧版からの更新対策） ===== */
   var INST={};
   try{
     if(S.autoAnswerTimer)clearTimeout(S.autoAnswerTimer);
@@ -90,10 +89,10 @@
   var $=function(s){return document.querySelector(s);};
   var $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s));};
 
-  /* ===== 修正: HTMLタグを除去して正規化 ===== */
+  /* HTMLタグを除去して正規化 */
   function normText(s){
     var t=String(s);
-    t=t.replace(/<[^>]*>/g,''); /* HTMLタグ除去 */
+    t=t.replace(/<[^>]*>/g,'');
     try{t=t.normalize('NFKC');}catch(_){}
     return t.replace(/[\s　 ]+/g,'').replace(/^[、。，．,.;；:：!！?？]+|[、。，．,.;；:：!！?？]+$/g,'').trim();
   }
@@ -113,20 +112,6 @@
     return x;
   }
 
-  /* ===== 修正: 複数正解テキストを分割 ===== */
-  function splitCorrectTexts(texts){
-    var out=[];
-    (texts||[]).forEach(function(t){
-      if(!t)return;
-      var parts=String(t).split(/[,、，]/);
-      parts.forEach(function(p){
-        var s=p.trim();
-        if(s)out.push(s);
-      });
-    });
-    return out;
-  }
-
   function detect(){
     if($('[data-functional-selector^="draggable-jumble-card-"]'))return'jumble';
     if($('[data-functional-selector="text-answer-input"]'))return'open_ended';
@@ -137,11 +122,13 @@
     if($('[class*="single-choice__Choice"]'))return'quiz';
     return'unknown';
   }
-  function getChoiceButton(idx){
-    var t=$('[data-functional-selector="question-choice-text-'+idx+'"]');
-    if(!t)return null;
-    return t.closest('button[data-functional-selector^="answer-"]');
+
+  /* ===== 修正: answer-{dataIdx} セレクタを直接使用 ===== */
+  /* answer-X の X はデータ上の選択肢インデックス。question-choice-text-N の N は表示順で別物。 */
+  function getChoiceButton(dataIdx){
+    return document.querySelector('button[data-functional-selector="answer-'+dataIdx+'"]');
   }
+
   function getCards(){return $$('[data-functional-selector^="draggable-jumble-card-"]');}
   function getCardText(c){
     var t=c.querySelector('[data-functional-selector^="question-choice-text-"]');
@@ -293,7 +280,6 @@
       try{content=JSON.parse(content);}catch(e){return;}
       if(typeof content==='string'){try{content=JSON.parse(content);}catch(e){}}
     }
-    /* ===== 修正: interlude 時に autoAnswerLastKey をリセット ===== */
     if(d.id===128&&typeof content==='boolean'){
       S.phase=content?'quiz':'interlude';
       if(!content){ S.autoAnswerLastKey=null; LOG('autoAnswerLastKey reset (interlude)'); }
@@ -374,7 +360,6 @@
   }
   window.__xmiIOLRRKahoot={state:S};
 
-  /* ===== WS ハブ登録 ===== */
   var hub = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
   var wsHandler = null;
   if(hub && typeof hub.add==='function'){
@@ -476,7 +461,6 @@
   var swAns=makeSwitch(false,function(on){
     S.autoAnswerOn=on;
     if(on){
-      /* ===== 修正: ON時に autoAnswerLastKey をリセット ===== */
       S.autoAnswerLastKey=null;
       LOG('autoAnswerLastKey reset (ON)');
       toast('自動回答 ON','ok');
@@ -530,13 +514,14 @@
     return {texts:(texts||[]).filter(function(t){return t&&t.length;}),indices:indices||[],source:source};
   }
 
+  /* ===== 修正: splitCorrectTexts を撤去し、正解テキストはそのまま保持 ===== */
   function blockInfo(b,source){
     var texts=[],indices=[];
     b.choices.forEach(function(c,i){
       if(c.correct){indices.push(i);if(c.answer)texts.push(c.answer.trim());}
     });
     if(!texts.length&&!indices.length)return null;
-    return mkInfo(splitCorrectTexts(texts),indices,source);
+    return mkInfo(texts,indices,source);
   }
 
   function getCurrentCorrectTexts(){
@@ -547,12 +532,12 @@
       if(S.wsLastIndex!=null&&S.wsQuestions[S.wsLastIndex]){
         var q0=S.wsQuestions[S.wsLastIndex];
         if(titleMatch(domTitle,q0.title)&&(q0.correctTexts.length||q0.correctIndices.length))
-          return mkInfo(splitCorrectTexts(q0.correctTexts),q0.correctIndices,'ws');
+          return mkInfo(q0.correctTexts,q0.correctIndices,'ws');
       }
       for(var k in S.wsQuestions){
         var q=S.wsQuestions[k];
         if(q&&titleMatch(domTitle,q.title)&&(q.correctTexts.length||q.correctIndices.length))
-          return mkInfo(splitCorrectTexts(q.correctTexts),q.correctIndices,'ws-title');
+          return mkInfo(q.correctTexts,q.correctIndices,'ws-title');
       }
       for(var i=0;i<S.blocks.length;i++){
         if(titleMatch(domTitle,S.blocks[i].question)){
@@ -561,11 +546,10 @@
         }
       }
     }else{
-      /* ===== 修正: blocks-last フォールバックを廃止（誤回答防止） ===== */
       if(S.wsLastIndex!=null&&S.wsQuestions[S.wsLastIndex]){
         var q1=S.wsQuestions[S.wsLastIndex];
         if(q1.correctTexts.length||q1.correctIndices.length)
-          return mkInfo(splitCorrectTexts(q1.correctTexts),q1.correctIndices,'ws-last');
+          return mkInfo(q1.correctTexts,q1.correctIndices,'ws-last');
       }
     }
     return null;
@@ -578,7 +562,6 @@
     var key=domType+'||'+normText(domTitle);
     if(S.autoAnswerLastKey===key) return false;
 
-    /* ===== 修正: unknown は問題画面ではないのでスキップ（キーを消費しない） ===== */
     if(domType==='unknown') return false;
 
     var info=getCurrentCorrectTexts();
@@ -593,7 +576,8 @@
       var isMulti=domType==='multi_select';
       var isTF=domType==='true_false';
       var clicked=0;
-      var clickedIndices=[];
+
+      /* 1) テキスト一致でボタンを探す */
       for(var i=0;i<btns.length;i++){
         var btn=btns[i];
         var textEl=btn.querySelector('[data-functional-selector^="question-choice-text-"]');
@@ -603,17 +587,20 @@
           var na=normText(t),nb=normText(txt);return na!==''&&na===nb;
         });
         if(match){
-          reactClick(btn);clicked++;clickedIndices.push(i);
-          LOG('  -> clicked', txt);
+          reactClick(btn);clicked++;
+          LOG('  -> clicked (text match)', txt);
           if(!isMulti)break;
         }
       }
+      /* 2) テキスト一致しない場合はデータindexから answer-{idx} ボタンを直接取得 */
       if(!clicked&&info.indices.length){
         for(var j=0;j<info.indices.length;j++){
           var idx=info.indices[j];
-          if(clickedIndices.indexOf(idx)>-1)continue;
           var b2=getChoiceButton(idx);
-          if(b2){reactClick(b2);clicked++;LOG('  -> clicked by index',idx);if(!isMulti)break;}
+          if(!b2)continue;
+          reactClick(b2);clicked++;
+          LOG('  -> clicked by answer-'+idx);
+          if(!isMulti)break;
         }
       }
       if(clicked){

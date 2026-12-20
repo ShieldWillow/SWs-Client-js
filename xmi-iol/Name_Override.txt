@@ -222,13 +222,13 @@
 
   function findShadowRoot(nickEl) {
     var root = nickEl.parentElement;
-    while (root && !/shadow-text/.test(root.className || '')) {
+    while (root && !/shadow-text__Container/.test(root.className || '')) {
       root = root.parentElement;
     }
-    return root;
+    return root || nickEl.parentElement;
   }
 
-  // 汎用文字分割（プロファイルの split: true で有効化）
+  // 汎用文字分割
   // 各文字を <span class="xmi-char"> にし、--xmi-char-index を付与
   function splitChars(el) {
     if (!el) return;
@@ -276,7 +276,10 @@
       if (root) {
         var parts = collectShadowTextParts(root);
         for (var a = 0; a < parts.hidden.length; a++) applyNameToEl(parts.hidden[a]);
-        for (var b = 0; b < parts.shadow.length; b++) applyNameToEl(parts.shadow[b]);
+        for (var b = 0; b < parts.shadow.length; b++) {
+          applyNameToEl(parts.shadow[b]);
+          if (currentAnimSplit) splitChars(parts.shadow[b]);
+        }
         for (var c = 0; c < parts.text.length; c++) {
           applyNameToEl(parts.text[c]);
           if (currentAnimSplit) splitChars(parts.text[c]);
@@ -426,13 +429,13 @@
     }
   }
 
-  // 簡易 YAML パーサ（ブロックテキスト | / >、ネスト、引用符対応）
+  // 簡易 YAML パーサ
   function parseAnimYaml(text) {
     var out = {};
     var lines = String(text).split(/\r?\n/);
     var i = 0;
 
-    function readBlock(startIndent) {
+    function readBlock() {
       var indent = null;
       var buf = [];
       while (i < lines.length) {
@@ -442,18 +445,10 @@
         var ind = im ? im[1].length : 0;
         if (indent === null) indent = ind;
         if (ind < indent) break;
-        if (indent < startIndent && ind < startIndent) break;
         buf.push(l.slice(indent));
         i++;
       }
       return buf.join('\n');
-    }
-
-    function parseValue(val) {
-      if (val === '|' || val === '>' || val === '|-' || val === '>-') {
-        return readBlock(0);
-      }
-      return val.replace(/^["']|["']$/g, '');
     }
 
     while (i < lines.length) {
@@ -465,8 +460,13 @@
       var key = m[1].replace(/^["']|["']$/g, '');
       var val = m[2];
 
+      if (val === '|' || val === '>' || val === '|-' || val === '>-') {
+        i++;
+        out[key] = readBlock();
+        continue;
+      }
+
       if (val === '') {
-        // ネストブロック
         i++;
         var nested = {};
         var childIndent = null;
@@ -505,7 +505,7 @@
         continue;
       }
 
-      out[key] = parseValue(val);
+      out[key] = val.replace(/^["']|["']$/g, '');
       i++;
     }
 
@@ -809,10 +809,6 @@
   rowAnim.appendChild(animSelect);
   islandAnim.appendChild(rowAnim);
 
-  var btnAnimReload = makeButton('プロファイル再読込', false);
-  btnAnimReload.style.width = '100%';
-  islandAnim.appendChild(btnAnimReload);
-
   var animStatus = makeStatus('未読込');
   islandAnim.appendChild(animStatus);
 
@@ -875,9 +871,9 @@
   updateInfo();
 
   // ==========================================
-  // 装飾プロファイルの読み込み
+  // 装飾プロファイルの読み込み（初回のみ）
   // ==========================================
-  function refreshAnimProfiles() {
+  function loadAnimProfilesOnce() {
     animStatus.textContent = '読込中...';
     return fetchAnimProfile().then(function (cfg) {
       animSelect.innerHTML = '';
@@ -953,10 +949,6 @@
     updateInfo();
   });
 
-  btnAnimReload.addEventListener('click', function () {
-    refreshAnimProfiles();
-  });
-
   animSelect.addEventListener('change', function () {
     var sel = animSelect.value;
     if (!sel) {
@@ -985,7 +977,7 @@
       return;
     }
     statusEl.textContent = '停止中';
-    refreshAnimProfiles();
+    loadAnimProfilesOnce();
     updateInfo();
   }
 

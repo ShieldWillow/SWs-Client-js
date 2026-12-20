@@ -1,0 +1,365 @@
+(function(){
+  'use strict';
+  if(!window.xmiIOL||typeof window.xmiIOL.addTab!=='function'){
+    console.warn('[RR ToolBox] xmi-iol not loaded');
+    return;
+  }
+  var S=window.__xmiIOLRRState||{};
+  window.__xmiIOLRRState=S;
+  S.on=true;S.ws=null;S.cid=null;S.gid=null;S.nid=0;
+  S.blocks=[];S.currentIndex=-1;S.phase=null;
+  S.autoAnswerOn=false;S.autoAnswerTimer=null;
+  S.autoChargeOn=false;S.autoChargeObserver=null;S.autoChargeTimer=null;
+
+  if(!document.getElementById('xmiIOLFont')){
+    var lk=document.createElement('link');
+    lk.id='xmiIOLFont';lk.rel='stylesheet';
+    lk.href='https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap';
+    document.head.appendChild(lk);
+  }
+
+  var COL = {
+    text:         '#1e293b',
+    subText:      '#334155',
+    label:        '#475569',
+    accent:       '#0369a1',
+    answer:       '#92400e',
+    ok:           '#166534',
+    danger:       '#991b1b',
+    info:         '#1e3a8a',
+    glassBg:      'rgba(255,255,255,0.55)',
+    glassBgHover: 'rgba(255,255,255,0.75)',
+    glassBorder:  'rgba(30,41,59,0.16)',
+    islandBg:     'rgba(255,255,255,0.38)',
+    islandBorder: 'rgba(30,41,59,0.14)',
+    radius:       '4px'
+  };
+
+  function toast(m,c){
+    var t=document.createElement('div');
+    t.textContent=m;
+    var fg=COL.text, bc=COL.glassBorder;
+    if(c==='ok'){fg=COL.ok;bc=COL.ok;}
+    else if(c==='fail'){fg=COL.danger;bc=COL.danger;}
+    t.style.cssText='position:fixed;right:16px;bottom:16px;z-index:2147483647;background:'+COL.glassBg+';border:1px solid '+bc+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+fg+';padding:10px 16px;border-radius:'+COL.radius+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:13px;font-weight:bold;line-height:1.5;max-width:360px;box-shadow:0 4px 16px rgba(0,0,0,.25);';
+    document.body.appendChild(t);
+    setTimeout(function(){t.remove();},2000);
+  }
+
+  function findGameBlocks(obj, depth){
+    depth=depth||0;
+    if(!obj||typeof obj!=='object'||depth>6) return null;
+    if(Array.isArray(obj.gameBlocks)&&obj.gameBlocks.length>0) return obj.gameBlocks;
+    for(var k in obj){
+      if(!Object.prototype.hasOwnProperty.call(obj,k)) continue;
+      var v=obj[k];
+      if(v&&typeof v==='object'){
+        var r=findGameBlocks(v,depth+1);
+        if(r) return r;
+      }
+    }
+    return null;
+  }
+
+  function parsePlayerContent(d){
+    if(!d||typeof d.content!=='string') return;
+    var content;
+    try{content=JSON.parse(d.content);}catch(_){return;}
+    if(!content||typeof content!=='object') return;
+    var blocks=findGameBlocks(content);
+    if(blocks){
+      S.blocks=blocks.map(function(b,i){
+        return {
+          index:i,
+          question:b.question||'',
+          type:b.type||'quiz',
+          layout:b.layout||'CLASSIC',
+          choices:Array.isArray(b.choices)?b.choices.map(function(c,j){
+            return {letter:String.fromCharCode(65+j),answer:c.answer||'',correct:!!c.correct};
+          }):[]
+        };
+      });
+      if(typeof content.phase==='string') S.phase=content.phase;
+      if(content.data&&typeof content.data.currentChallenge==='number'&&content.data.currentChallenge>=0){
+        S.currentIndex=content.data.currentChallenge;
+      }
+    }
+    if(d.id===128&&typeof content==='boolean'){
+      S.phase=content?'quiz':'interlude';
+    }
+  }
+
+  function ex(p,sock){
+    try{
+      var a=JSON.parse(p);
+      if(!Array.isArray(a))return;
+      for(var i=0;i<a.length;i++){
+        var m=a[i];
+        if(sock&&m.channel==='/service/controller')S.ws=sock;
+        if(m.clientId)S.cid=m.clientId;
+        var d=m.data;
+        if(!d)continue;
+        if(d.gameid)S.gid=d.gameid;
+        if(typeof m.id==='string'){
+          var n=parseInt(m.id,10);
+          if(!isNaN(n)&&n>S.nid)S.nid=n;
+        }
+        if(m.channel==='/service/player') parsePlayerContent(d);
+      }
+    }catch(e){}
+  }
+  window.kahoot={state:S};
+
+  var hub = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
+  var wsHandler = null;
+  if(hub && typeof hub.add==='function'){
+    wsHandler = function(type, ws, data){
+      if((type==='send'||type==='message') && typeof data==='string'){
+        ex(data, ws);
+      }
+    };
+    hub.add(wsHandler);
+    window.__xmiIOLRRWsHandler = wsHandler;
+  } else {
+    console.warn('[RR ToolBox] __xmiIOL_WS not available');
+  }
+
+  var panel=window.xmiIOL.addTab('kho','RR ToolBox');
+  panel.innerHTML='';
+  panel.style.cssText='font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text+';padding:0;';
+
+  var root=document.createElement('div');
+  root.style.cssText='width:100%;box-sizing:border-box;font-size:12px;font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text+';display:flex;flex-direction:column;gap:8px;padding:8px;';
+  panel.appendChild(root);
+
+  function makeIsland(){
+    var el=document.createElement('div');
+    el.style.cssText='border-radius:'+COL.radius+';background:'+COL.islandBg+';border:1px solid '+COL.islandBorder+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);padding:8px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;';
+    return el;
+  }
+  function makeRow(){
+    var el=document.createElement('div');
+    el.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;';
+    return el;
+  }
+  function makeLabel(t){
+    var el=document.createElement('span');
+    el.textContent=t;
+    el.style.cssText='font-size:12px;color:'+COL.label+';letter-spacing:0.02em;';
+    return el;
+  }
+  function makeSwitch(initial,onChange){
+    var sw=document.createElement('button');
+    sw.type='button';
+    sw.style.cssText='flex:0 0 auto;width:40px;height:22px;border-radius:'+COL.radius+';border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);position:relative;cursor:pointer;padding:0;transition:background .2s;outline:none;';
+    var knob=document.createElement('span');
+    knob.style.cssText='position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:'+COL.radius+';background:'+COL.text+';transition:left .2s,background .2s;';
+    sw.appendChild(knob);
+    var state=!!initial;
+    function render(){
+      if(state){
+        sw.style.background=COL.glassBgHover;
+        knob.style.left='20px';
+        knob.style.background=COL.accent;
+      }else{
+        sw.style.background=COL.glassBg;
+        knob.style.left='2px';
+        knob.style.background=COL.text;
+      }
+    }
+    sw.onclick=function(){
+      state=!state;
+      render();
+      if(onChange) onChange(state);
+    };
+    render();
+    sw.__getState=function(){return state;};
+    return sw;
+  }
+  function makeNumInput(val,step,min,max){
+    var inp=document.createElement('input');
+    inp.type='number';
+    inp.value=String(val);
+    inp.step=String(step);
+    inp.min=String(min);
+    inp.max=String(max);
+    inp.style.cssText='width:72px;box-sizing:border-box;padding:4px 6px;border-radius:'+COL.radius+';border:1px solid '+COL.glassBorder+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-size:12px;outline:none;font-family:"Zen Kurenaido",system-ui,sans-serif;text-align:right;';
+    return inp;
+  }
+  function makePrimaryBtn(t){
+    var b=document.createElement('button');
+    b.textContent=t;
+    b.style.cssText='width:100%;min-height:32px;padding:8px 14px;border:1px solid '+COL.glassBorder+';border-radius:'+COL.radius+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.accent+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:13px;cursor:pointer;outline:none;transition:background .2s,transform .1s;';
+    b.addEventListener('mouseenter',function(){b.style.background=COL.glassBgHover;});
+    b.addEventListener('mouseleave',function(){b.style.background=COL.glassBg;});
+    b.addEventListener('mousedown',function(){b.style.transform='scale(0.98)';});
+    b.addEventListener('mouseup',function(){b.style.transform='scale(1)';});
+    return b;
+  }
+
+  /* ---- Island 1: Infinity Charge ---- */
+  var isInf=makeIsland();
+  var rInf=makeRow(); rInf.appendChild(makeLabel('Infinity Charge'));
+  isInf.appendChild(rInf);
+  var btnInf=makePrimaryBtn('実行');
+  isInf.appendChild(btnInf);
+  btnInf.onclick=function(){
+    if(!S.ws){toast('No WS','fail');return;}
+    S.nid++;
+    var msg=[{id:String(S.nid),channel:'/service/controller',data:{gameid:S.gid,type:'message',host:'kahoot.it',id:125,content:'null'},clientId:S.cid,ext:{}}];
+    try{S.ws.send(JSON.stringify(msg));toast('Charge!','ok');}
+    catch(e){toast('Fail','fail');}
+  };
+  root.appendChild(isInf);
+
+  /* ---- Island 2: 自動回答 ---- */
+  var isAns=makeIsland();
+  var rAns=makeRow();
+  rAns.appendChild(makeLabel('自動回答'));
+  var swAns=makeSwitch(false,function(on){
+    S.autoAnswerOn=on;
+    if(on){toast('自動回答 ON','ok');scheduleAutoAnswer();}
+    else{
+      if(S.autoAnswerTimer){clearTimeout(S.autoAnswerTimer);S.autoAnswerTimer=null;}
+      toast('自動回答 OFF','ok');
+    }
+  });
+  rAns.appendChild(swAns);
+  isAns.appendChild(rAns);
+
+  var rDelayLabel=makeRow();
+  rDelayLabel.appendChild(makeLabel('回答遅延（秒）'));
+  isAns.appendChild(rDelayLabel);
+
+  var rDelay=makeRow();
+  rDelay.style.justifyContent='flex-start';
+  rDelay.appendChild(makeLabel('最小'));
+  var inpMin=makeNumInput(0.2,0.1,0,10);
+  rDelay.appendChild(inpMin);
+  var lMax=makeLabel('最大'); lMax.style.marginLeft='4px';
+  rDelay.appendChild(lMax);
+  var inpMax=makeNumInput(1.2,0.1,0,10);
+  rDelay.appendChild(inpMax);
+  isAns.appendChild(rDelay);
+
+  var lDelayInfo=document.createElement('div');
+  lDelayInfo.style.cssText='font-size:11px;color:'+COL.label+';';
+  function updateDelayInfo(){
+    var mn=parseFloat(inpMin.value); if(isNaN(mn)||mn<0) mn=0;
+    var mx=parseFloat(inpMax.value); if(isNaN(mx)||mx<0) mx=0;
+    if(mx<mn){var t=mn;mn=mx;mx=t;}
+    lDelayInfo.textContent='最小 '+mn.toFixed(1)+' 〜 最大 '+mx.toFixed(1)+' 秒';
+  }
+  inpMin.addEventListener('input',updateDelayInfo);
+  inpMax.addEventListener('input',updateDelayInfo);
+  updateDelayInfo();
+  isAns.appendChild(lDelayInfo);
+  root.appendChild(isAns);
+
+  function getAnswerDelayMs(){
+    var mn=parseFloat(inpMin.value); if(isNaN(mn)||mn<0) mn=0;
+    var mx=parseFloat(inpMax.value); if(isNaN(mx)||mx<0) mx=0;
+    if(mx<mn){var t=mn;mn=mx;mx=t;}
+    return Math.floor((Math.random()*(mx-mn)+mn)*1000);
+  }
+
+  function findCorrectTexts(){
+    if(!S.blocks.length) return [];
+    var cur=S.blocks[S.currentIndex];
+    if(!cur) return [];
+    return cur.choices.filter(function(c){return c.correct;}).map(function(c){return c.answer.trim();});
+  }
+
+  function scheduleAutoAnswer(){
+    if(!S.autoAnswerOn) return;
+    if(S.autoAnswerTimer){clearTimeout(S.autoAnswerTimer);S.autoAnswerTimer=null;}
+    S.autoAnswerTimer=setTimeout(function(){
+      S.autoAnswerTimer=null;
+      if(!S.autoAnswerOn) return;
+      var answers=findCorrectTexts();
+      if(answers.length){
+        var btns=Array.from(document.querySelectorAll('[data-functional-selector^="answer-"]'));
+        for(var i=0;i<btns.length;i++){
+          var btn=btns[i];
+          var textEl=btn.querySelector('[data-functional-selector^="question-choice-text-"]');
+          if(!textEl) continue;
+          var txt=textEl.textContent.trim();
+          if(answers.indexOf(txt)!==-1){
+            btn.click();
+            toast('自動回答','ok');
+            break;
+          }
+        }
+      }
+      scheduleAutoAnswer();
+    }, getAnswerDelayMs());
+  }
+
+  /* ---- Island 3: Auto Charge ---- */
+  var isChg=makeIsland();
+  var rChg=makeRow();
+  rChg.appendChild(makeLabel('Auto Charge'));
+  var swChg=makeSwitch(false,function(on){
+    S.autoChargeOn=on;
+    if(on){startAutoCharge();toast('Auto Charge ON','ok');}
+    else{stopAutoCharge();toast('Auto Charge OFF','ok');}
+  });
+  rChg.appendChild(swChg);
+  isChg.appendChild(rChg);
+  root.appendChild(isChg);
+
+  function longPress(el, ms){
+    try{
+      el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,view:window}));
+      el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,view:window,pointerType:'mouse',button:0}));
+      setTimeout(function(){
+        try{
+          el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,view:window}));
+          el.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,view:window,pointerType:'mouse',button:0}));
+        }catch(_){}
+      }, ms);
+    }catch(_){}
+  }
+
+  function scanActionButtons(){
+    if(!S.autoChargeOn) return;
+    var btns=document.querySelectorAll('[data-functional-selector="action-button"]');
+    for(var i=0;i<btns.length;i++){
+      var el=btns[i];
+      if(el.__xmiIOLCharged) continue;
+      el.__xmiIOLCharged=true;
+      longPress(el, 400);
+    }
+  }
+
+  function startAutoCharge(){
+    if(S.autoChargeObserver) return;
+    scanActionButtons();
+    S.autoChargeObserver=new MutationObserver(function(){scanActionButtons();});
+    S.autoChargeObserver.observe(document.body,{childList:true,subtree:true});
+    S.autoChargeTimer=setInterval(scanActionButtons, 500);
+  }
+  function stopAutoCharge(){
+    if(S.autoChargeObserver){S.autoChargeObserver.disconnect();S.autoChargeObserver=null;}
+    if(S.autoChargeTimer){clearInterval(S.autoChargeTimer);S.autoChargeTimer=null;}
+  }
+
+  window.__xmiIOLRRUI=root;
+  if(typeof window.xmiIOL.onCleanup==='function'){
+    window.xmiIOL.onCleanup(function(){
+      try{
+        S.autoAnswerOn=false;
+        if(S.autoAnswerTimer){clearTimeout(S.autoAnswerTimer);S.autoAnswerTimer=null;}
+        stopAutoCharge();
+        if(window.__xmiIOLRRUI&&window.__xmiIOLRRUI.parentNode)window.__xmiIOLRRUI.parentNode.removeChild(window.__xmiIOLRRUI);
+        window.__xmiIOLRRUI=null;
+      }catch(_){}
+      var hub2 = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
+      if(hub2 && typeof hub2.remove==='function' && window.__xmiIOLRRWsHandler){
+        try{ hub2.remove(window.__xmiIOLRRWsHandler); }catch(_){}
+        window.__xmiIOLRRWsHandler=null;
+      }
+      S.on=false;
+    });
+  }
+})();

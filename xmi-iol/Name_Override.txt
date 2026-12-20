@@ -1,0 +1,477 @@
+(function () {
+  'use strict';
+
+  if (window.__xmiIOLNameOverride) return;
+  if (!window.xmiIOL || typeof window.xmiIOL.addTab !== 'function') {
+    console.warn('[xmiIOL name-override] main GUI (window.xmiIOL) not found');
+    return;
+  }
+
+  // ==========================================
+  // 設定エリア
+  // ==========================================
+  var DISPLAY_NAME = 'www★';          // 表示名の標準値（オーバーレイで変更可能）
+  var UPDATE_INTERVAL_MS = 16;        // 実行間隔
+  var ORIGINAL_NAME = '';             // WSから自動取得
+
+  var STORAGE_KEY = '__xmiIOLNameOverrideDisplay';
+  var intervalId = null;
+  var isInitialized = false;
+  var wsHandler = null;
+
+  // ==========================================
+  // フォント
+  // ==========================================
+  function ensureFontLink() {
+    var link = document.getElementById('xmiIOLFont');
+    if (!link) {
+      link = document.createElement('link');
+      link.id = 'xmiIOLFont';
+      link.rel = 'stylesheet';
+      link.href = 'https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap';
+      document.head.appendChild(link);
+    }
+    return link;
+  }
+  ensureFontLink();
+
+  // ==========================================
+  // 表示名の永続化（未保存なら標準値 DISPLAY_NAME を使う）
+  // ==========================================
+  function loadDisplayName() {
+    try {
+      var v = localStorage.getItem(STORAGE_KEY);
+      if (typeof v === 'string' && v.length > 0) return v;
+    } catch (e) {}
+    return DISPLAY_NAME;
+  }
+
+  function saveDisplayName() {
+    try {
+      localStorage.setItem(STORAGE_KEY, DISPLAY_NAME);
+    } catch (e) {}
+  }
+
+  DISPLAY_NAME = loadDisplayName();
+
+  // ==========================================
+  // WebSocket から playerName を取得
+  // ==========================================
+  function extractPlayerName(ws, data) {
+    try {
+      if (typeof data !== 'string') return null;
+      var msg = JSON.parse(data);
+      if (!msg) return null;
+
+      // Data ID 14 / Channel: /service/player のメッセージを対象
+      var id = msg.id !== undefined ? msg.id : (msg.dataId !== undefined ? msg.dataId : msg.data_id);
+      var channel = msg.channel || msg.ch || '';
+      if (Number(id) !== 14) return null;
+      if (channel && String(channel).indexOf('/service/player') === -1) return null;
+
+      var payload = msg.data || msg.payload || msg.body || msg;
+      if (payload && typeof payload === 'object') {
+        if (typeof payload.playerName === 'string' && payload.playerName) return payload.playerName;
+        if (typeof payload.player_name === 'string' && payload.player_name) return payload.player_name;
+        if (typeof payload.name === 'string' && payload.name) return payload.name;
+      }
+      if (typeof msg.playerName === 'string' && msg.playerName) return msg.playerName;
+    } catch (e) {}
+    return null;
+  }
+
+  function onWsMessage(type, ws, data) {
+    if (type !== 'message') return;
+    var name = extractPlayerName(ws, data);
+    if (!name) return;
+    if (name === ORIGINAL_NAME) return;
+    ORIGINAL_NAME = name;
+    syncNames();
+    updateInfo();
+  }
+
+  function registerWsHandler() {
+    if (wsHandler) return;
+    if (window.__xmiIOL_WS && typeof window.__xmiIOL_WS.add === 'function') {
+      wsHandler = onWsMessage;
+      window.__xmiIOL_WS.add(wsHandler);
+    } else if (window.xmiIOL && window.xmiIOL.ws && typeof window.xmiIOL.ws.add === 'function') {
+      wsHandler = onWsMessage;
+      window.xmiIOL.ws.add(wsHandler);
+    } else {
+      console.warn('[NameOverride] WS hook not found');
+    }
+  }
+
+  function unregisterWsHandler() {
+    if (!wsHandler) return;
+    try {
+      if (window.__xmiIOL_WS && typeof window.__xmiIOL_WS.remove === 'function') {
+        window.__xmiIOL_WS.remove(wsHandler);
+      } else if (window.xmiIOL && window.xmiIOL.ws && typeof window.xmiIOL.ws.remove === 'function') {
+        window.xmiIOL.ws.remove(wsHandler);
+      }
+    } catch (e) {}
+    wsHandler = null;
+  }
+
+  // ==========================================
+  // 同期ロジック
+  // ==========================================
+  function syncNames() {
+    if (!ORIGINAL_NAME || !DISPLAY_NAME) return;
+    if (ORIGINAL_NAME === DISPLAY_NAME) return;
+
+    // --- 1. DOM のニックネーム同期 ---
+    try {
+      var domNick = document.querySelector('[data-functional-selector="nickname"]');
+      if (domNick) {
+        var txt = domNick.textContent.trim();
+        if (txt === ORIGINAL_NAME) {
+          domNick.textContent = DISPLAY_NAME;
+        } else if (txt !== DISPLAY_NAME && txt.indexOf(ORIGINAL_NAME) !== -1) {
+          domNick.textContent = DISPLAY_NAME;
+        }
+      }
+    } catch (e) {
+      console.warn('[NameOverride] DOM update failed:', e);
+    }
+
+    // --- 2. PIXI ステージ上のテキストノード書き換え ---
+    var app = window.__PIXI_APP__;
+    if (!app || !app.stage) return;
+
+    function traverseAndReplace(node) {
+      if (!node) return;
+
+      if (typeof node.text === 'string' && node.text === ORIGINAL_NAME) {
+        node.text = DISPLAY_NAME;
+        if (node._textureID !== undefined) node._textureID = -1;
+        if (node._transformID !== undefined) node._transformID = -1;
+        if (node.dirty !== undefined) node.dirty = true;
+        if (typeof node.updateText === 'function') {
+          try { node.updateText(); } catch (e) {}
+        }
+      }
+
+      if (node.children && Array.isArray(node.children)) {
+        for (var i = 0; i < node.children.length; i++) {
+          traverseAndReplace(node.children[i]);
+        }
+      }
+    }
+
+    traverseAndReplace(app.stage);
+  }
+
+  function startSync() {
+    if (intervalId) return;
+    syncNames();
+    intervalId = setInterval(syncNames, UPDATE_INTERVAL_MS);
+    isInitialized = true;
+  }
+
+  function stopSync() {
+    if (intervalId) {
+      clearInterval(intervalId);
+      intervalId = null;
+    }
+    isInitialized = false;
+  }
+
+  // ==========================================
+  // UI 構築（アイランド式・ガラスモーフィズム）
+  // ==========================================
+  var panel = window.xmiIOL.addTab('name-override', 'Name Override');
+  panel.style.cssText = 'display:flex;flex-direction:column;gap:8px;padding:8px;box-sizing:border-box;font-family:"Zen Kurenaido",system-ui,sans-serif;font-size:12px;color:#1e293b;';
+
+  function makeIsland() {
+    var d = document.createElement('div');
+    d.style.cssText = [
+      'border-radius:4px',
+      'background:rgba(255,255,255,0.38)',
+      'border:1px solid rgba(30,41,59,0.14)',
+      'backdrop-filter:blur(2px) saturate(100%)',
+      '-webkit-backdrop-filter:blur(2px) saturate(100%)',
+      'padding:8px 10px',
+      'box-sizing:border-box',
+      'display:flex',
+      'flex-direction:column',
+      'gap:6px'
+    ].join(';');
+    return d;
+  }
+
+  function makeRow() {
+    var d = document.createElement('div');
+    d.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;';
+    return d;
+  }
+
+  function makeLabel(text) {
+    var s = document.createElement('span');
+    s.textContent = text;
+    s.style.cssText = 'font-size:12px;color:#475569;letter-spacing:0.02em;';
+    return s;
+  }
+
+  function makeTextInput(value, placeholder) {
+    var inp = document.createElement('input');
+    inp.type = 'text';
+    inp.value = value || '';
+    inp.placeholder = placeholder || '';
+    inp.style.cssText = [
+      'flex:1',
+      'min-width:80px',
+      'min-height:28px',
+      'box-sizing:border-box',
+      'padding:4px 6px',
+      'border-radius:4px',
+      'border:1px solid rgba(30,41,59,0.16)',
+      'background:rgba(255,255,255,0.55)',
+      'backdrop-filter:blur(2px) saturate(100%)',
+      '-webkit-backdrop-filter:blur(2px) saturate(100%)',
+      'color:#1e293b',
+      'font-size:12px',
+      'font-family:"Zen Kurenaido",system-ui,sans-serif',
+      'outline:none'
+    ].join(';');
+    return inp;
+  }
+
+  function makeButton(text, primary) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    if (primary) {
+      b.style.cssText = [
+        'width:100%',
+        'min-height:32px',
+        'padding:8px 14px',
+        'border:1px solid rgba(30,41,59,0.16)',
+        'border-radius:4px',
+        'background:rgba(255,255,255,0.55)',
+        'backdrop-filter:blur(2px) saturate(100%)',
+        '-webkit-backdrop-filter:blur(2px) saturate(100%)',
+        'color:#0369a1',
+        'font-family:"Zen Kurenaido",system-ui,sans-serif',
+        'font-weight:bold',
+        'font-size:13px',
+        'cursor:pointer',
+        'transition:background .2s, transform .1s',
+        'outline:none'
+      ].join(';');
+    } else {
+      b.style.cssText = [
+        'flex:0 0 auto',
+        'min-height:28px',
+        'padding:5px 12px',
+        'border:1px solid rgba(30,41,59,0.16)',
+        'border-radius:4px',
+        'background:rgba(255,255,255,0.55)',
+        'backdrop-filter:blur(2px) saturate(100%)',
+        '-webkit-backdrop-filter:blur(2px) saturate(100%)',
+        'color:#1e293b',
+        'font-family:"Zen Kurenaido",system-ui,sans-serif',
+        'font-weight:bold',
+        'font-size:12px',
+        'cursor:pointer',
+        'transition:background .2s, transform .1s',
+        'outline:none'
+      ].join(';');
+    }
+    b.addEventListener('mouseenter', function () {
+      b.style.background = 'rgba(255,255,255,0.75)';
+    });
+    b.addEventListener('mouseleave', function () {
+      b.style.background = 'rgba(255,255,255,0.55)';
+    });
+    b.addEventListener('mousedown', function () {
+      b.style.transform = primary ? 'scale(0.98)' : 'scale(0.97)';
+    });
+    b.addEventListener('mouseup', function () {
+      b.style.transform = '';
+    });
+    b.addEventListener('mouseleave', function () {
+      b.style.transform = '';
+    });
+    return b;
+  }
+
+  function makeStatus(text) {
+    var s = document.createElement('div');
+    s.textContent = text;
+    s.style.cssText = 'font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;';
+    return s;
+  }
+
+  // --- アイランド1：表示名設定 ---
+  var islandNames = makeIsland();
+
+  var rowDisp = makeRow();
+  rowDisp.appendChild(makeLabel('表示名'));
+  var inputDisp = makeTextInput(DISPLAY_NAME, '表示したい名前');
+  rowDisp.appendChild(inputDisp);
+  islandNames.appendChild(rowDisp);
+
+  panel.appendChild(islandNames);
+
+  // --- アイランド2：実行制御 ---
+  var islandControl = makeIsland();
+
+  var rowStatus = makeRow();
+  rowStatus.appendChild(makeLabel('状態'));
+  var statusEl = makeStatus(isInitialized ? '実行中' : '停止中');
+  rowStatus.appendChild(statusEl);
+  islandControl.appendChild(rowStatus);
+
+  var btnApply = makeButton('適用', true);
+  islandControl.appendChild(btnApply);
+
+  var rowBtns = makeRow();
+  rowBtns.style.justifyContent = 'flex-start';
+  var btnStart = makeButton('開始');
+  var btnStop = makeButton('停止');
+  rowBtns.appendChild(btnStart);
+  rowBtns.appendChild(btnStop);
+  islandControl.appendChild(rowBtns);
+
+  panel.appendChild(islandControl);
+
+  // --- アイランド3：情報 ---
+  var islandInfo = makeIsland();
+  var rowInfoTitle = makeRow();
+  rowInfoTitle.appendChild(makeLabel('情報'));
+  islandInfo.appendChild(rowInfoTitle);
+
+  var infoCard = document.createElement('div');
+  infoCard.style.cssText = [
+    'padding:6px 8px',
+    'border-radius:4px',
+    'background:rgba(255,255,255,0.55)',
+    'border:1px solid rgba(30,41,59,0.16)',
+    'backdrop-filter:blur(2px) saturate(100%)',
+    '-webkit-backdrop-filter:blur(2px) saturate(100%)',
+    'font-size:10px',
+    'line-height:1.4',
+    'color:#1e3a8a',
+    'white-space:pre-wrap',
+    'word-break:break-word',
+    'max-height:80px',
+    'overflow-y:auto'
+  ].join(';');
+  islandInfo.appendChild(infoCard);
+
+  panel.appendChild(islandInfo);
+
+  function updateInfo() {
+    infoCard.textContent =
+      '元の名前: ' + (ORIGINAL_NAME || '(WS待機中)') + '\n' +
+      '表示名: ' + (DISPLAY_NAME || '(未設定)') + '\n' +
+      '実行間隔: ' + UPDATE_INTERVAL_MS + 'ms';
+  }
+  updateInfo();
+
+  // ==========================================
+  // イベントハンドラ
+  // ==========================================
+  btnApply.addEventListener('click', function () {
+    var d = inputDisp.value.trim();
+    if (!d) {
+      statusEl.textContent = '表示名を入力してください';
+      return;
+    }
+    DISPLAY_NAME = d;
+    saveDisplayName();
+    if (isInitialized) {
+      stopSync();
+      startSync();
+    } else {
+      syncNames();
+    }
+    statusEl.textContent = isInitialized ? '実行中' : '適用済み（停止中）';
+    updateInfo();
+  });
+
+  btnStart.addEventListener('click', function () {
+    if (!DISPLAY_NAME) {
+      statusEl.textContent = '表示名を設定してください';
+      return;
+    }
+    if (!ORIGINAL_NAME) {
+      statusEl.textContent = '元の名前をWSから取得中...';
+    }
+    startSync();
+    statusEl.textContent = '実行中';
+  });
+
+  btnStop.addEventListener('click', function () {
+    stopSync();
+    statusEl.textContent = '停止中';
+  });
+
+  // ==========================================
+  // 初期化
+  // ==========================================
+  function init() {
+    if (isInitialized) return;
+    registerWsHandler();
+    if (!window.__xmiIOLAvatar) {
+      setTimeout(init, 500);
+      return;
+    }
+    startSync();
+    statusEl.textContent = '実行中';
+  }
+
+  if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    init();
+  } else {
+    window.addEventListener('DOMContentLoaded', init);
+  }
+
+  // ==========================================
+  // クリーンアップ
+  // ==========================================
+  function cleanup() {
+    stopSync();
+    unregisterWsHandler();
+  }
+
+  if (typeof window.xmiIOL.onCleanup === 'function') {
+    window.xmiIOL.onCleanup(function () {
+      cleanup();
+      if (panel) panel.innerHTML = '';
+      window.__xmiIOLNameOverride = null;
+    });
+  }
+
+  window.addEventListener('beforeunload', cleanup);
+
+  // ==========================================
+  // 公開API
+  // ==========================================
+  window.__xmiIOLNameOverride = {
+    syncNames: syncNames,
+    start: startSync,
+    stop: stopSync,
+    getConfig: function () {
+      return { original: ORIGINAL_NAME, display: DISPLAY_NAME };
+    },
+    setDisplay: function (d) {
+      if (typeof d === 'string' && d) {
+        DISPLAY_NAME = d;
+        saveDisplayName();
+        inputDisp.value = DISPLAY_NAME;
+        updateInfo();
+      }
+    },
+    getOriginal: function () { return ORIGINAL_NAME; },
+    panel: panel,
+    destroy: function () {
+      cleanup();
+      if (panel) panel.innerHTML = '';
+      window.__xmiIOLNameOverride = null;
+    }
+  };
+})();

@@ -15,12 +15,18 @@
   var ORIGINAL_NAME = '';             // WSから自動取得
 
   var STORAGE_KEY = '__xmiIOLNameOverrideDisplay';
+  var MARK_ATTR = 'data-xmi-name-override'; // 書き換えマーカー
+  var ANIM_STYLE_ID = 'xmiIOLNameAnimStyle';
+  var ANIM_PROFILE_URL = 'https://shieldwillow.github.io/SWs-Client-js/xmi-iol/Name_AnimProfile.yaml';
+
   var intervalId = null;
   var isInitialized = false;
   var wsHandler = null;
   var wsRetryTimer = null;
   var nicknameObserver = null;
   var observerActive = false;
+  var isApplying = false; // Observer の自己ループ防止
+  var currentAnimCss = '';
 
   // ==========================================
   // フォント
@@ -107,7 +113,9 @@
     if (!name) return;
     if (name === ORIGINAL_NAME) return;
     ORIGINAL_NAME = name;
-    if (observerActive) syncNames();
+    if (observerActive) {
+      withApplyGuard(function () { syncShadowText(); });
+    }
     updateInfo();
   }
 
@@ -148,100 +156,270 @@
   }
 
   // ==========================================
+  // Observer 自己ループ防止
+  // ==========================================
+  function withApplyGuard(fn) {
+    if (isApplying) { fn(); return; }
+    isApplying = true;
+    try { fn(); } finally {
+      setTimeout(function () { isApplying = false; }, 0);
+    }
+  }
+
+  // ==========================================
   // shadow-text コンポーネントの同期
   // ==========================================
   function normalizeText(el) {
     return (el.textContent || '').replace(/\u200b/g, '').trim();
   }
 
-  function replaceShadowTextComponent(root) {
-    // root は shadow-text のルート要素（data-functional-selector="nickname" の親）
-    var nicknameEl = root.querySelector('[data-functional-selector="nickname"]');
-    if (!nicknameEl) return;
+  function applyNameToEl(el) {
+    if (!el) return;
+    var txt = normalizeText(el);
+    var marked = el.getAttribute(MARK_ATTR) === '1';
 
-    // HiddenText / Text / Shadow をクラス名の部分一致で取得
-    var hiddenEls = root.querySelectorAll('[class*="shadow-text__HiddenText"]');
-    var shadowEls = root.querySelectorAll('[class*="shadow-text__Shadow"]');
-    var textEls = root.querySelectorAll('[class*="shadow-text__Text"]');
-
-    // HiddenText: ORIGINAL_NAME なら DISPLAY_NAME に
-    for (var i = 0; i < hiddenEls.length; i++) {
-      var h = hiddenEls[i];
-      if (normalizeText(h) === ORIGINAL_NAME) {
-        h.textContent = DISPLAY_NAME;
-      }
+    if (txt === DISPLAY_NAME) {
+      if (!marked) el.setAttribute(MARK_ATTR, '1');
+      return;
     }
 
-    // Shadow: ORIGINAL_NAME なら DISPLAY_NAME に
-    for (var j = 0; j < shadowEls.length; j++) {
-      var s = shadowEls[j];
-      if (normalizeText(s) === ORIGINAL_NAME) {
-        s.textContent = DISPLAY_NAME;
-      }
+    if (txt === ORIGINAL_NAME || marked) {
+      el.textContent = DISPLAY_NAME;
+      el.setAttribute(MARK_ATTR, '1');
+      return;
     }
 
-    // Text (nickname): ORIGINAL_NAME なら DISPLAY_NAME に
-    for (var k = 0; k < textEls.length; k++) {
-      var t = textEls[k];
-      var txt = normalizeText(t);
-      if (txt === ORIGINAL_NAME) {
-        t.textContent = DISPLAY_NAME;
-      } else if (txt !== DISPLAY_NAME && txt.indexOf(ORIGINAL_NAME) !== -1) {
-        t.textContent = DISPLAY_NAME;
-      }
+    if (ORIGINAL_NAME && txt.indexOf(ORIGINAL_NAME) !== -1) {
+      el.textContent = DISPLAY_NAME;
+      el.setAttribute(MARK_ATTR, '1');
     }
+  }
+
+  function revertElToOriginal(el) {
+    if (!el) return;
+    var txt = normalizeText(el);
+    var marked = el.getAttribute(MARK_ATTR) === '1';
+    if (txt === DISPLAY_NAME || marked) {
+      el.textContent = ORIGINAL_NAME;
+      el.removeAttribute(MARK_ATTR);
+    }
+  }
+
+  function collectShadowTextParts(root) {
+    return {
+      hidden: root.querySelectorAll('[class*="shadow-text__HiddenText"]'),
+      shadow: root.querySelectorAll('[class*="shadow-text__Shadow"]'),
+      text: root.querySelectorAll('[class*="shadow-text__Text"]')
+    };
+  }
+
+  function findShadowRoot(nickEl) {
+    var root = nickEl.parentElement;
+    while (root && !/shadow-text/.test(root.className || '')) {
+      root = root.parentElement;
+    }
+    return root;
   }
 
   function syncShadowText() {
     if (!ORIGINAL_NAME || !DISPLAY_NAME) return;
-    if (ORIGINAL_NAME === DISPLAY_NAME) return;
 
     var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
     for (var i = 0; i < nickEls.length; i++) {
       var nick = nickEls[i];
-      // shadow-text のルートを探す（nickname の親で class に shadow-text を含むもの）
-      var root = nick.parentElement;
-      while (root && !/shadow-text/.test(root.className || '')) {
-        root = root.parentElement;
-      }
+      var root = findShadowRoot(nick);
       if (root) {
-        replaceShadowTextComponent(root);
+        var parts = collectShadowTextParts(root);
+        for (var a = 0; a < parts.hidden.length; a++) applyNameToEl(parts.hidden[a]);
+        for (var b = 0; b < parts.shadow.length; b++) applyNameToEl(parts.shadow[b]);
+        for (var c = 0; c < parts.text.length; c++) applyNameToEl(parts.text[c]);
       } else {
-        // フォールバック: nickname 単体を書き換え
-        var txt = normalizeText(nick);
-        if (txt === ORIGINAL_NAME) {
-          nick.textContent = DISPLAY_NAME;
-        } else if (txt !== DISPLAY_NAME && txt.indexOf(ORIGINAL_NAME) !== -1) {
-          nick.textContent = DISPLAY_NAME;
-        }
+        applyNameToEl(nick);
       }
     }
 
-    // PIXI ステージ上のテキストノード
     var app = window.__PIXI_APP__;
     if (!app || !app.stage) return;
 
     function traverseAndReplace(node) {
       if (!node) return;
 
-      if (typeof node.text === 'string' && node.text === ORIGINAL_NAME) {
-        node.text = DISPLAY_NAME;
-        if (node._textureID !== undefined) node._textureID = -1;
-        if (node._transformID !== undefined) node._transformID = -1;
-        if (node.dirty !== undefined) node.dirty = true;
-        if (typeof node.updateText === 'function') {
-          try { node.updateText(); } catch (e) {}
+      if (typeof node.text === 'string') {
+        if (node.text === ORIGINAL_NAME) {
+          node.text = DISPLAY_NAME;
+          node.__xmiNameOverride = true;
+        } else if (node.__xmiNameOverride && node.text !== DISPLAY_NAME) {
+          node.text = DISPLAY_NAME;
+        } else if (ORIGINAL_NAME && node.text.indexOf(ORIGINAL_NAME) !== -1 && node.text !== DISPLAY_NAME) {
+          node.text = DISPLAY_NAME;
+          node.__xmiNameOverride = true;
+        }
+
+        if (node.__xmiNameOverride) {
+          if (node._textureID !== undefined) node._textureID = -1;
+          if (node._transformID !== undefined) node._transformID = -1;
+          if (node.dirty !== undefined) node.dirty = true;
+          if (typeof node.updateText === 'function') {
+            try { node.updateText(); } catch (e) {}
+          }
         }
       }
 
       if (node.children && Array.isArray(node.children)) {
-        for (var c = 0; c < node.children.length; c++) {
-          traverseAndReplace(node.children[c]);
+        for (var d = 0; d < node.children.length; d++) {
+          traverseAndReplace(node.children[d]);
         }
       }
     }
 
     traverseAndReplace(app.stage);
+  }
+
+  function revertAll() {
+    if (!ORIGINAL_NAME) return;
+
+    var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
+    for (var i = 0; i < nickEls.length; i++) {
+      var nick = nickEls[i];
+      var root = findShadowRoot(nick);
+      if (root) {
+        var parts = collectShadowTextParts(root);
+        for (var a = 0; a < parts.hidden.length; a++) revertElToOriginal(parts.hidden[a]);
+        for (var b = 0; b < parts.shadow.length; b++) revertElToOriginal(parts.shadow[b]);
+        for (var c = 0; c < parts.text.length; c++) revertElToOriginal(parts.text[c]);
+      } else {
+        revertElToOriginal(nick);
+      }
+    }
+
+    var app = window.__PIXI_APP__;
+    if (app && app.stage) {
+      (function traverseAndRevert(node) {
+        if (!node) return;
+        if (typeof node.text === 'string' && node.__xmiNameOverride) {
+          node.text = ORIGINAL_NAME;
+          node.__xmiNameOverride = false;
+          if (node._textureID !== undefined) node._textureID = -1;
+          if (node._transformID !== undefined) node._transformID = -1;
+          if (node.dirty !== undefined) node.dirty = true;
+          if (typeof node.updateText === 'function') {
+            try { node.updateText(); } catch (e) {}
+          }
+        }
+        if (node.children && Array.isArray(node.children)) {
+          for (var j = 0; j < node.children.length; j++) {
+            traverseAndRevert(node.children[j]);
+          }
+        }
+      })(app.stage);
+    }
+  }
+
+  // ==========================================
+  // 名前装飾（CSS）の適用
+  // ==========================================
+  function ensureAnimStyle() {
+    var st = document.getElementById(ANIM_STYLE_ID);
+    if (!st) {
+      st = document.createElement('style');
+      st.id = ANIM_STYLE_ID;
+      document.head.appendChild(st);
+    }
+    return st;
+  }
+
+  function applyAnimCss(css) {
+    currentAnimCss = css || '';
+    var st = ensureAnimStyle();
+    st.textContent = currentAnimCss;
+  }
+
+  function clearAnimCss() {
+    currentAnimCss = '';
+    var st = document.getElementById(ANIM_STYLE_ID);
+    if (st) st.textContent = '';
+  }
+
+  // 簡易 YAML パーサ（key: value 形式とブロックテキスト | に対応）
+  function parseAnimYaml(text) {
+    var out = {};
+    var lines = String(text).split(/\r?\n/);
+    var i = 0;
+    while (i < lines.length) {
+      var line = lines[i];
+      if (/^\s*#/.test(line) || /^\s*$/.test(line)) { i++; continue; }
+
+      var m = line.match(/^\s*([A-Za-z0-9_\-]+)\s*:\s*(.*?)\s*$/);
+      if (!m) { i++; continue; }
+      var key = m[1];
+      var val = m[2];
+
+      // ブロックテキスト (| または >)
+      if (val === '|' || val === '>' || val === '|-' || val === '>-') {
+        var indent = null;
+        var buf = [];
+        i++;
+        while (i < lines.length) {
+          var l = lines[i];
+          if (/^\s*$/.test(l)) { buf.push(''); i++; continue; }
+          var im = l.match(/^(\s*)/);
+          var ind = im ? im[1].length : 0;
+          if (indent === null) indent = ind;
+          if (ind < indent) break;
+          buf.push(l.slice(indent));
+          i++;
+        }
+        out[key] = buf.join('\n');
+        continue;
+      }
+
+      // 引用符除去
+      val = val.replace(/^["']|["']$/g, '');
+      out[key] = val;
+      i++;
+    }
+    return out;
+  }
+
+  function fetchAnimProfile() {
+    return fetch(ANIM_PROFILE_URL, { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.text();
+    }).then(function (text) {
+      return parseAnimYaml(text);
+    });
+  }
+
+  // プロファイルから CSS を選択して適用
+  // YAML 例:
+  //   default: glow
+  //   profiles:
+  //     glow: |
+  //       [data-functional-selector="nickname"] { ... }
+  //     rainbow: |
+  //       ...
+  // または単純に:
+  //   css: |
+  //     ...
+  function applyAnimProfile(profileName) {
+    return fetchAnimProfile().then(function (cfg) {
+      var css = '';
+      if (cfg.profiles && typeof cfg.profiles === 'object') {
+        var key = profileName || cfg.default || Object.keys(cfg.profiles)[0];
+        if (key && cfg.profiles[key]) css = String(cfg.profiles[key]);
+      } else if (cfg.css) {
+        css = String(cfg.css);
+      }
+      if (!css) {
+        clearAnimCss();
+        return { applied: false, name: profileName || null };
+      }
+      applyAnimCss(css);
+      return { applied: true, name: profileName || cfg.default || 'css' };
+    }).catch(function (err) {
+      console.warn('[NameOverride] anim profile load failed:', err);
+      return { applied: false, error: String(err && err.message ? err.message : err) };
+    });
   }
 
   // ==========================================
@@ -251,8 +429,8 @@
     if (nicknameObserver) return;
     observerActive = true;
     nicknameObserver = new MutationObserver(function () {
-      if (!observerActive) return;
-      syncShadowText();
+      if (!observerActive || isApplying) return;
+      withApplyGuard(function () { syncShadowText(); });
     });
     nicknameObserver.observe(document.body, {
       childList: true,
@@ -270,67 +448,15 @@
   }
 
   // ==========================================
-  // 元に戻す（ORIGINAL_NAME に戻す）
-  // ==========================================
-  function revertToOriginal() {
-    if (!ORIGINAL_NAME) return;
-
-    var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
-    for (var i = 0; i < nickEls.length; i++) {
-      var nick = nickEls[i];
-      var root = nick.parentElement;
-      while (root && !/shadow-text/.test(root.className || '')) {
-        root = root.parentElement;
-      }
-      if (root) {
-        var hiddenEls = root.querySelectorAll('[class*="shadow-text__HiddenText"]');
-        var shadowEls = root.querySelectorAll('[class*="shadow-text__Shadow"]');
-        var textEls = root.querySelectorAll('[class*="shadow-text__Text"]');
-
-        for (var a = 0; a < hiddenEls.length; a++) {
-          if (normalizeText(hiddenEls[a]) === DISPLAY_NAME) hiddenEls[a].textContent = ORIGINAL_NAME;
-        }
-        for (var b = 0; b < shadowEls.length; b++) {
-          if (normalizeText(shadowEls[b]) === DISPLAY_NAME) shadowEls[b].textContent = ORIGINAL_NAME;
-        }
-        for (var c = 0; c < textEls.length; c++) {
-          if (normalizeText(textEls[c]) === DISPLAY_NAME) textEls[c].textContent = ORIGINAL_NAME;
-        }
-      } else {
-        if (normalizeText(nick) === DISPLAY_NAME) nick.textContent = ORIGINAL_NAME;
-      }
-    }
-
-    // PIXI ステージ上のテキストノードも戻す
-    var app = window.__PIXI_APP__;
-    if (app && app.stage) {
-      (function traverseAndRevert(node) {
-        if (!node) return;
-        if (typeof node.text === 'string' && node.text === DISPLAY_NAME) {
-          node.text = ORIGINAL_NAME;
-          if (node._textureID !== undefined) node._textureID = -1;
-          if (node._transformID !== undefined) node._transformID = -1;
-          if (node.dirty !== undefined) node.dirty = true;
-          if (typeof node.updateText === 'function') {
-            try { node.updateText(); } catch (e) {}
-          }
-        }
-        if (node.children && Array.isArray(node.children)) {
-          for (var i = 0; i < node.children.length; i++) {
-            traverseAndRevert(node.children[i]);
-          }
-        }
-      })(app.stage);
-    }
-  }
-
-  // ==========================================
-  // タイマー同期（Observer が動いていないときの補助）
+  // タイマー同期（Observer の補助）
   // ==========================================
   function startSync() {
     if (intervalId) return;
-    syncShadowText();
-    intervalId = setInterval(syncShadowText, UPDATE_INTERVAL_MS);
+    withApplyGuard(function () { syncShadowText(); });
+    intervalId = setInterval(function () {
+      if (isApplying) return;
+      withApplyGuard(function () { syncShadowText(); });
+    }, UPDATE_INTERVAL_MS);
     isInitialized = true;
   }
 
@@ -386,7 +512,7 @@
       'gap:8px',
       'min-height:22px',
       'min-width:0',
-      'flex-wrap:wrap'
+      'flex-wrap:nowrap'
     ].join(';');
     return d;
   }
@@ -404,9 +530,11 @@
     inp.value = value || '';
     inp.placeholder = placeholder || '';
     inp.style.cssText = [
-      'flex:1 1 120px',
+      'flex:1 1 auto',
       'min-width:0',
+      'width:100%',
       'height:28px',
+      'line-height:28px',
       'box-sizing:border-box',
       'padding:0 6px',
       'border-radius:4px',
@@ -426,6 +554,27 @@
       inp.style.boxShadow = '';
     });
     return inp;
+  }
+
+  function makeSelect() {
+    var s = document.createElement('select');
+    s.style.cssText = [
+      'flex:1 1 auto',
+      'min-width:0',
+      'height:28px',
+      'box-sizing:border-box',
+      'padding:0 6px',
+      'border-radius:4px',
+      'border:1px solid rgba(30,41,59,0.16)',
+      'background:rgba(255,255,255,0.55)',
+      'backdrop-filter:blur(2px) saturate(100%)',
+      '-webkit-backdrop-filter:blur(2px) saturate(100%)',
+      'color:#1e293b',
+      'font-size:12px',
+      'font-family:"Zen Kurenaido",system-ui,sans-serif',
+      'outline:none'
+    ].join(';');
+    return s;
   }
 
   function makeButton(text, primary) {
@@ -512,7 +661,25 @@
 
   panel.appendChild(islandNames);
 
-  // --- アイランド2：実行制御 ---
+  // --- アイランド2：名前装飾 ---
+  var islandAnim = makeIsland();
+
+  var rowAnim = makeRow();
+  rowAnim.appendChild(makeLabel('装飾プロファイル'));
+  var animSelect = makeSelect();
+  rowAnim.appendChild(animSelect);
+  islandAnim.appendChild(rowAnim);
+
+  var btnAnimReload = makeButton('プロファイル再読込', false);
+  btnAnimReload.style.width = '100%';
+  islandAnim.appendChild(btnAnimReload);
+
+  var animStatus = makeStatus('未読込');
+  islandAnim.appendChild(animStatus);
+
+  panel.appendChild(islandAnim);
+
+  // --- アイランド3：実行制御 ---
   var islandControl = makeIsland();
 
   var rowStatus = makeRow();
@@ -530,7 +697,7 @@
 
   panel.appendChild(islandControl);
 
-  // --- アイランド3：情報 ---
+  // --- アイランド4：情報 ---
   var islandInfo = makeIsland();
   var rowInfoTitle = makeRow();
   rowInfoTitle.appendChild(makeLabel('情報'));
@@ -562,9 +729,49 @@
       '元の名前: ' + (ORIGINAL_NAME || '(WS待機中)') + '\n' +
       '表示名: ' + (DISPLAY_NAME || '(未設定)') + '\n' +
       'Observer: ' + (observerActive ? '作動中' : '停止中') + '\n' +
+      '装飾: ' + (currentAnimCss ? '適用中' : 'なし') + '\n' +
       '実行間隔: ' + UPDATE_INTERVAL_MS + 'ms';
   }
   updateInfo();
+
+  // ==========================================
+  // 装飾プロファイルの読み込み
+  // ==========================================
+  function refreshAnimProfiles() {
+    animStatus.textContent = '読込中...';
+    return fetchAnimProfile().then(function (cfg) {
+      animSelect.innerHTML = '';
+      var optNone = document.createElement('option');
+      optNone.value = '';
+      optNone.textContent = '(なし)';
+      animSelect.appendChild(optNone);
+
+      if (cfg.profiles && typeof cfg.profiles === 'object') {
+        var keys = Object.keys(cfg.profiles);
+        for (var i = 0; i < keys.length; i++) {
+          var opt = document.createElement('option');
+          opt.value = keys[i];
+          opt.textContent = keys[i];
+          animSelect.appendChild(opt);
+        }
+        if (cfg.default && cfg.profiles[cfg.default]) {
+          animSelect.value = cfg.default;
+        }
+      } else if (cfg.css) {
+        var opt = document.createElement('option');
+        opt.value = 'css';
+        opt.textContent = 'css';
+        animSelect.appendChild(opt);
+        animSelect.value = 'css';
+      }
+
+      animStatus.textContent = '読込完了 (' + (animSelect.options.length - 1) + '件)';
+      return cfg;
+    }).catch(function (err) {
+      animStatus.textContent = '読込失敗: ' + (err && err.message ? err.message : err);
+      return null;
+    });
+  }
 
   // ==========================================
   // イベントハンドラ
@@ -578,9 +785,20 @@
     DISPLAY_NAME = d;
     saveDisplayName();
     startObserver();
-    syncShadowText();
+    withApplyGuard(function () { syncShadowText(); });
     if (!isInitialized) {
       startSync();
+    }
+    // 選択中の装飾を適用
+    var sel = animSelect.value;
+    if (sel) {
+      applyAnimProfile(sel).then(function (r) {
+        if (r && r.applied) {
+          animStatus.textContent = '適用中: ' + r.name;
+        }
+      });
+    } else {
+      clearAnimCss();
     }
     statusEl.textContent = '実行中（Observer作動）';
     updateInfo();
@@ -589,9 +807,33 @@
   btnRevert.addEventListener('click', function () {
     stopObserver();
     stopSync();
-    revertToOriginal();
+    clearAnimCss();
+    withApplyGuard(function () { revertAll(); });
     statusEl.textContent = '停止中（元に戻しました）';
+    animStatus.textContent = '未適用';
     updateInfo();
+  });
+
+  btnAnimReload.addEventListener('click', function () {
+    refreshAnimProfiles();
+  });
+
+  animSelect.addEventListener('change', function () {
+    var sel = animSelect.value;
+    if (!sel) {
+      clearAnimCss();
+      animStatus.textContent = 'なし';
+      updateInfo();
+      return;
+    }
+    applyAnimProfile(sel).then(function (r) {
+      if (r && r.applied) {
+        animStatus.textContent = '適用中: ' + r.name;
+      } else if (r && r.error) {
+        animStatus.textContent = '適用失敗: ' + r.error;
+      }
+      updateInfo();
+    });
   });
 
   // ==========================================
@@ -603,8 +845,8 @@
       setTimeout(init, 500);
       return;
     }
-    // 初期状態では停止（Observer も停止）
     statusEl.textContent = '停止中';
+    refreshAnimProfiles();
     updateInfo();
   }
 
@@ -621,6 +863,7 @@
     stopSync();
     stopObserver();
     unregisterWsHandler();
+    clearAnimCss();
   }
 
   if (typeof window.xmiIOL.onCleanup === 'function') {
@@ -640,9 +883,16 @@
     syncNames: syncShadowText,
     start: function () { startObserver(); startSync(); },
     stop: function () { stopObserver(); stopSync(); },
-    revert: revertToOriginal,
+    revert: revertAll,
+    applyAnim: applyAnimProfile,
+    clearAnim: clearAnimCss,
     getConfig: function () {
-      return { original: ORIGINAL_NAME, display: DISPLAY_NAME, observer: observerActive };
+      return {
+        original: ORIGINAL_NAME,
+        display: DISPLAY_NAME,
+        observer: observerActive,
+        animCss: currentAnimCss
+      };
     },
     setDisplay: function (d) {
       if (typeof d === 'string' && d) {

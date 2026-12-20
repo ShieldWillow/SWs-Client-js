@@ -10,12 +10,12 @@
   // ==========================================
   // 設定エリア
   // ==========================================
-  var DISPLAY_NAME = 'DISPLAY_NAME';  // 表示名のデフォルト
-  var UPDATE_INTERVAL_MS = 16;        // 実行間隔
-  var ORIGINAL_NAME = '';             // WSから自動取得
+  var DISPLAY_NAME = 'DISPLAY_NAME';
+  var UPDATE_INTERVAL_MS = 16;
+  var ORIGINAL_NAME = '';
 
   var STORAGE_KEY = '__xmiIOLNameOverrideDisplay';
-  var MARK_ATTR = 'data-xmi-name-override'; // 書き換えマーカー
+  var MARK_ATTR = 'data-xmi-name-override';
   var ANIM_STYLE_ID = 'xmiIOLNameAnimStyle';
   var ANIM_PROFILE_URL = 'https://shieldwillow.github.io/SWs-Client-js/xmi-iol/Name_AnimProfile.yaml';
 
@@ -25,8 +25,13 @@
   var wsRetryTimer = null;
   var nicknameObserver = null;
   var observerActive = false;
-  var isApplying = false; // Observer の自己ループ防止
+  var isApplying = false;
+
   var currentAnimCss = '';
+  var currentAnimProfileName = '';
+  var currentAnimVars = {};
+  var currentPixiTint = null;
+  var currentAnimSplit = false;
 
   // ==========================================
   // フォント
@@ -206,11 +211,13 @@
   }
 
   function collectShadowTextParts(root) {
-    return {
-      hidden: root.querySelectorAll('[class*="shadow-text__HiddenText"]'),
-      shadow: root.querySelectorAll('[class*="shadow-text__Shadow"]'),
-      text: root.querySelectorAll('[class*="shadow-text__Text"]')
-    };
+    var hidden = root.querySelectorAll('[class*="shadow-text__HiddenText"]');
+    var shadow = root.querySelectorAll('[class*="shadow-text__Shadow"]');
+    var text = root.querySelectorAll('[class*="shadow-text__Text"]');
+    for (var a = 0; a < hidden.length; a++) hidden[a].setAttribute('data-xmi-name-part', 'hidden');
+    for (var b = 0; b < shadow.length; b++) shadow[b].setAttribute('data-xmi-name-part', 'shadow');
+    for (var c = 0; c < text.length; c++) text[c].setAttribute('data-xmi-name-part', 'text');
+    return { hidden: hidden, shadow: shadow, text: text };
   }
 
   function findShadowRoot(nickEl) {
@@ -219,6 +226,44 @@
       root = root.parentElement;
     }
     return root;
+  }
+
+  // 汎用文字分割（プロファイルの split: true で有効化）
+  // 各文字を <span class="xmi-char"> にし、--xmi-char-index を付与
+  function splitChars(el) {
+    if (!el) return;
+    if (el.getAttribute('data-xmi-char-split') === '1') return;
+
+    var text = normalizeText(el);
+    if (!text) return;
+
+    while (el.firstChild) el.removeChild(el.firstChild);
+
+    for (var i = 0; i < text.length; i++) {
+      var ch = text[i];
+      if (ch === ' ') {
+        el.appendChild(document.createTextNode(' '));
+        continue;
+      }
+      var span = document.createElement('span');
+      span.className = 'xmi-char';
+      span.textContent = ch;
+      span.style.setProperty('--xmi-char-index', String(i));
+      el.appendChild(span);
+    }
+
+    el.setAttribute('data-xmi-char-split', '1');
+  }
+
+  function unsplitChars() {
+    var els = document.querySelectorAll('[data-xmi-char-split="1"]');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      var txt = normalizeText(el);
+      while (el.firstChild) el.removeChild(el.firstChild);
+      el.textContent = txt;
+      el.removeAttribute('data-xmi-char-split');
+    }
   }
 
   function syncShadowText() {
@@ -232,9 +277,13 @@
         var parts = collectShadowTextParts(root);
         for (var a = 0; a < parts.hidden.length; a++) applyNameToEl(parts.hidden[a]);
         for (var b = 0; b < parts.shadow.length; b++) applyNameToEl(parts.shadow[b]);
-        for (var c = 0; c < parts.text.length; c++) applyNameToEl(parts.text[c]);
+        for (var c = 0; c < parts.text.length; c++) {
+          applyNameToEl(parts.text[c]);
+          if (currentAnimSplit) splitChars(parts.text[c]);
+        }
       } else {
         applyNameToEl(nick);
+        if (currentAnimSplit) splitChars(nick);
       }
     }
 
@@ -262,6 +311,9 @@
           if (typeof node.updateText === 'function') {
             try { node.updateText(); } catch (e) {}
           }
+          if (currentPixiTint !== null && node.style) {
+            try { node.style.fill = currentPixiTint; } catch (e) {}
+          }
         }
       }
 
@@ -277,6 +329,7 @@
 
   function revertAll() {
     if (!ORIGINAL_NAME) return;
+    unsplitChars();
 
     var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
     for (var i = 0; i < nickEls.length; i++) {
@@ -305,6 +358,9 @@
           if (typeof node.updateText === 'function') {
             try { node.updateText(); } catch (e) {}
           }
+          if (node.style) {
+            try { node.style.fill = ''; } catch (e) {}
+          }
         }
         if (node.children && Array.isArray(node.children)) {
           for (var j = 0; j < node.children.length; j++) {
@@ -328,56 +384,131 @@
     return st;
   }
 
-  function applyAnimCss(css) {
+  function buildVarsCss(vars) {
+    if (!vars || typeof vars !== 'object') return '';
+    var lines = [':root {'];
+    var keys = Object.keys(vars);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      var v = String(vars[k]).replace(/[;{}]/g, '');
+      lines.push('  --xmi-name-' + k + ': ' + v + ';');
+    }
+    lines.push('}');
+    return lines.join('\n');
+  }
+
+  function applyAnimCss(css, profileName, vars, pixiTint, split) {
     currentAnimCss = css || '';
+    currentAnimProfileName = profileName || '';
+    currentAnimVars = vars || {};
+    currentPixiTint = (pixiTint !== undefined && pixiTint !== null && pixiTint !== '')
+      ? pixiTint : null;
+    currentAnimSplit = split === true;
+
     var st = ensureAnimStyle();
-    st.textContent = currentAnimCss;
+    st.textContent = buildVarsCss(currentAnimVars) + '\n' + currentAnimCss;
+
+    if (observerActive) {
+      withApplyGuard(function () { syncShadowText(); });
+    }
   }
 
   function clearAnimCss() {
     currentAnimCss = '';
+    currentAnimProfileName = '';
+    currentAnimVars = {};
+    currentPixiTint = null;
+    currentAnimSplit = false;
     var st = document.getElementById(ANIM_STYLE_ID);
     if (st) st.textContent = '';
+    if (observerActive) {
+      withApplyGuard(function () { unsplitChars(); });
+    }
   }
 
-  // 簡易 YAML パーサ（key: value 形式とブロックテキスト | に対応）
+  // 簡易 YAML パーサ（ブロックテキスト | / >、ネスト、引用符対応）
   function parseAnimYaml(text) {
     var out = {};
     var lines = String(text).split(/\r?\n/);
     var i = 0;
+
+    function readBlock(startIndent) {
+      var indent = null;
+      var buf = [];
+      while (i < lines.length) {
+        var l = lines[i];
+        if (/^\s*$/.test(l)) { buf.push(''); i++; continue; }
+        var im = l.match(/^(\s*)/);
+        var ind = im ? im[1].length : 0;
+        if (indent === null) indent = ind;
+        if (ind < indent) break;
+        if (indent < startIndent && ind < startIndent) break;
+        buf.push(l.slice(indent));
+        i++;
+      }
+      return buf.join('\n');
+    }
+
+    function parseValue(val) {
+      if (val === '|' || val === '>' || val === '|-' || val === '>-') {
+        return readBlock(0);
+      }
+      return val.replace(/^["']|["']$/g, '');
+    }
+
     while (i < lines.length) {
       var line = lines[i];
       if (/^\s*#/.test(line) || /^\s*$/.test(line)) { i++; continue; }
 
-      var m = line.match(/^\s*([A-Za-z0-9_\-]+)\s*:\s*(.*?)\s*$/);
+      var m = line.match(/^\s*([A-Za-z0-9_\-]+|"[^"]+"|'[^']+')\s*:\s*(.*?)\s*$/);
       if (!m) { i++; continue; }
-      var key = m[1];
+      var key = m[1].replace(/^["']|["']$/g, '');
       var val = m[2];
 
-      // ブロックテキスト (| または >)
-      if (val === '|' || val === '>' || val === '|-' || val === '>-') {
-        var indent = null;
-        var buf = [];
+      if (val === '') {
+        // ネストブロック
         i++;
+        var nested = {};
+        var childIndent = null;
         while (i < lines.length) {
-          var l = lines[i];
-          if (/^\s*$/.test(l)) { buf.push(''); i++; continue; }
-          var im = l.match(/^(\s*)/);
-          var ind = im ? im[1].length : 0;
-          if (indent === null) indent = ind;
-          if (ind < indent) break;
-          buf.push(l.slice(indent));
-          i++;
+          var l2 = lines[i];
+          if (/^\s*$/.test(l2) || /^\s*#/.test(l2)) { i++; continue; }
+          var cm = l2.match(/^(\s*)([A-Za-z0-9_\-]+|"[^"]+"|'[^']+')\s*:\s*(.*?)\s*$/);
+          if (!cm) break;
+          var cInd = cm[1].length;
+          if (childIndent === null) childIndent = cInd;
+          if (cInd < childIndent) break;
+          var cKey = cm[2].replace(/^["']|["']$/g, '');
+          var cVal = cm[3];
+
+          if (cVal === '|' || cVal === '>' || cVal === '|-' || cVal === '>-') {
+            i++;
+            var cIndent2 = null;
+            var cBuf = [];
+            while (i < lines.length) {
+              var l3 = lines[i];
+              if (/^\s*$/.test(l3)) { cBuf.push(''); i++; continue; }
+              var im3 = l3.match(/^(\s*)/);
+              var ind3 = im3 ? im3[1].length : 0;
+              if (cIndent2 === null) cIndent2 = ind3;
+              if (ind3 < cIndent2) break;
+              cBuf.push(l3.slice(cIndent2));
+              i++;
+            }
+            nested[cKey] = cBuf.join('\n');
+          } else {
+            nested[cKey] = cVal.replace(/^["']|["']$/g, '');
+            i++;
+          }
         }
-        out[key] = buf.join('\n');
+        out[key] = nested;
         continue;
       }
 
-      // 引用符除去
-      val = val.replace(/^["']|["']$/g, '');
-      out[key] = val;
+      out[key] = parseValue(val);
       i++;
     }
+
     return out;
   }
 
@@ -390,32 +521,40 @@
     });
   }
 
-  // プロファイルから CSS を選択して適用
-  // YAML 例:
-  //   default: glow
-  //   profiles:
-  //     glow: |
-  //       [data-functional-selector="nickname"] { ... }
-  //     rainbow: |
-  //       ...
-  // または単純に:
-  //   css: |
-  //     ...
   function applyAnimProfile(profileName) {
     return fetchAnimProfile().then(function (cfg) {
       var css = '';
+      var name = profileName || cfg.default || 'css';
+      var vars = (cfg.vars && typeof cfg.vars === 'object') ? cfg.vars : {};
+      var split = (cfg.split === true || cfg.split === 'true');
+      var pixiTint = (cfg.pixiTint !== undefined) ? cfg.pixiTint : null;
+
       if (cfg.profiles && typeof cfg.profiles === 'object') {
         var key = profileName || cfg.default || Object.keys(cfg.profiles)[0];
-        if (key && cfg.profiles[key]) css = String(cfg.profiles[key]);
+        if (key && cfg.profiles[key]) {
+          var entry = cfg.profiles[key];
+          if (typeof entry === 'string') {
+            css = entry;
+          } else if (entry && typeof entry === 'object') {
+            css = entry.css || '';
+            if (entry.vars && typeof entry.vars === 'object') {
+              vars = Object.assign({}, vars, entry.vars);
+            }
+            if (entry.split === true || entry.split === 'true') split = true;
+            if (entry.pixiTint !== undefined) pixiTint = entry.pixiTint;
+          }
+          name = key;
+        }
       } else if (cfg.css) {
         css = String(cfg.css);
       }
+
       if (!css) {
         clearAnimCss();
-        return { applied: false, name: profileName || null };
+        return { applied: false, name: name };
       }
-      applyAnimCss(css);
-      return { applied: true, name: profileName || cfg.default || 'css' };
+      applyAnimCss(css, name, vars, pixiTint, split);
+      return { applied: true, name: name, split: split };
     }).catch(function (err) {
       console.warn('[NameOverride] anim profile load failed:', err);
       return { applied: false, error: String(err && err.message ? err.message : err) };
@@ -448,7 +587,7 @@
   }
 
   // ==========================================
-  // タイマー同期（Observer の補助）
+  // タイマー同期
   // ==========================================
   function startSync() {
     if (intervalId) return;
@@ -729,7 +868,8 @@
       '元の名前: ' + (ORIGINAL_NAME || '(WS待機中)') + '\n' +
       '表示名: ' + (DISPLAY_NAME || '(未設定)') + '\n' +
       'Observer: ' + (observerActive ? '作動中' : '停止中') + '\n' +
-      '装飾: ' + (currentAnimCss ? '適用中' : 'なし') + '\n' +
+      '装飾: ' + (currentAnimProfileName || 'なし') + (currentAnimCss ? '（適用中）' : '') + '\n' +
+      '分割: ' + (currentAnimSplit ? '有効' : '無効') + '\n' +
       '実行間隔: ' + UPDATE_INTERVAL_MS + 'ms';
   }
   updateInfo();
@@ -789,7 +929,6 @@
     if (!isInitialized) {
       startSync();
     }
-    // 選択中の装飾を適用
     var sel = animSelect.value;
     if (sel) {
       applyAnimProfile(sel).then(function (r) {
@@ -891,7 +1030,9 @@
         original: ORIGINAL_NAME,
         display: DISPLAY_NAME,
         observer: observerActive,
-        animCss: currentAnimCss
+        animCss: currentAnimCss,
+        animProfile: currentAnimProfileName,
+        split: currentAnimSplit
       };
     },
     setDisplay: function (d) {

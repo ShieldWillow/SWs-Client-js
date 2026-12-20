@@ -200,7 +200,7 @@
     lastQuizIdx:null,lastMultiPicks:null,lastOpenEndedText:null,
     lastSliderTarget:null,lastSliderActual:null,lastJumbleTarget:null,
     lastModel:null,lastKeySlot:null,lastResponseType:null,lastTypeInferred:null,
-    lastErrorMsg:null,reqCount:0,dedupeHits:0,retryCount:0,lastReqKey:null
+    lastErrorMsg:null,lastHttpStatus:null,reqCount:0,dedupeHits:0,lastReqKey:null
   });
 
   var root=document.createElement('div');
@@ -383,13 +383,15 @@
     var mcpLines=[];
     mcpLines.push('Model: '+(aiState.lastModel||'(未選択)'));
     mcpLines.push('Key Slot: '+(aiState.lastKeySlot||'-'));
+    mcpLines.push('HTTP: '+(aiState.lastHttpStatus!=null?aiState.lastHttpStatus:'-'));
     mcpLines.push('応答TYPE: '+(aiState.lastResponseType||'-'));
     if(aiState.lastTypeInferred)mcpLines.push('TYPE推定: '+aiState.lastTypeInferred);
     if(aiState.lastErrorMsg)mcpLines.push('lastError: '+aiState.lastErrorMsg);
     mcpLines.push('---');
     mcpLines.push('reqCount: '+aiState.reqCount+' / dedupe: '+aiState.dedupeHits);
     mcpLines.push('Worker: '+(PROXY_KEY?'✓ '+WORKER_CHAT_URL:'✗ no PROXY_KEY'));
-    mcpLines.push('MCP: exa_search (Worker自動付与 / tool_choice未指定)');
+    mcpLines.push('エンドポイント: POST /chat (MCP自動付与)');
+    mcpLines.push('レスポンスヘッダ: X-Model-Used / X-Key-Slot');
     mcpPanel.textContent=mcpLines.join('\n');
   }
 
@@ -456,6 +458,7 @@
 
     aiState.lastModel=null;
     aiState.lastKeySlot=null;
+    aiState.lastHttpStatus=null;
     aiState.lastResponseType=null;
     aiState.lastTypeInferred=null;
     aiState.lastErrorMsg=null;
@@ -560,15 +563,27 @@
           max_tokens:2000
         })
       }).then(function(r){
+        aiState.lastHttpStatus=r.status;
+        aiState.lastModel=r.headers.get('X-Model-Used')||null;
+        aiState.lastKeySlot=r.headers.get('X-Key-Slot')||null;
         if(!r.ok){
           return r.text().then(function(t){
-            throw new Error('worker-http-'+r.status+':'+t.slice(0,200));
+            var errMsg='worker-http-'+r.status;
+            try{
+              var j=JSON.parse(t);
+              if(j&&j.error)errMsg+=': '+String(j.error);
+              if(j&&j.status)errMsg+=' (upstream '+j.status+')';
+            }catch(_){errMsg+=': '+t.slice(0,200);}
+            throw new Error(errMsg);
           });
         }
-        aiState.lastModel=r.headers.get('X-Model-Used')||'(unknown)';
-        aiState.lastKeySlot=r.headers.get('X-Key-Slot')||'-';
         return r.json();
       }).then(function(data){
+        if(data&&data.error){
+          aiState.lastErrorMsg='api: '+String(data.error.message||data.error);
+          cb(null);
+          return;
+        }
         var m=(data.choices&&data.choices[0]&&data.choices[0].message)||{};
         var content=m.content||'';
         var reasoning=m.reasoning||'';
@@ -576,6 +591,8 @@
         if(res){
           aiState.lastResponseType=res.type;
           if(!/TYPE|ANSWERS/i.test(content))aiState.lastTypeInferred='inferred';
+        }else{
+          aiState.lastErrorMsg='empty content from model';
         }
         cb(res);
       }).catch(function(e){
@@ -739,7 +756,7 @@
       aiState.pending=false;
       if(res){applyAnswer(res)}
       else{
-        renderAns('取得失敗','AI回答: (取得失敗)');
+        renderAns('取得失敗','AI回答: (取得失敗)\n'+(aiState.lastErrorMsg||''));
         aiState.failCount[key]=(aiState.failCount[key]||0)+1;
         if(aiState.failCount[key]>=2)aiState.failed[key]=true;
         else aiState.lastQ=null;

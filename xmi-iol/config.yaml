@@ -9,6 +9,8 @@ external_urls:
     memo: theme
   - url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/Replace_Player_Visual.txt　
     memo: Avatar Replace
+  - url: https://shieldwillow.github.io/SWs-Client-js/xmi-iol/Name_Override.txt
+    memo: Name Override
 
 theme_profiles:
   - title: Arknights 01

@@ -33,7 +33,7 @@
     if(S.autoAnswerTimer)clearTimeout(S.autoAnswerTimer);
     if(S.autoChargeTimer)clearInterval(S.autoChargeTimer);
     if(S.autoChargeScanTimer)clearTimeout(S.autoChargeScanTimer);
-    if(S.autoChargePressTimer)clearTimeout(S.autoChargePressTimer); /* 旧版残骸 */
+    if(S.autoChargePressTimer)clearTimeout(S.autoChargePressTimer);
     if(S.autoChargeObserver)S.autoChargeObserver.disconnect();
     try{ if(typeof S.chargeRelease==='function')S.chargeRelease(); }catch(_){}
     if(S.toastTimers){
@@ -89,8 +89,11 @@
 
   var $=function(s){return document.querySelector(s);};
   var $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s));};
+
+  /* ===== 修正: HTMLタグを除去して正規化 ===== */
   function normText(s){
     var t=String(s);
+    t=t.replace(/<[^>]*>/g,''); /* HTMLタグ除去 */
     try{t=t.normalize('NFKC');}catch(_){}
     return t.replace(/[\s　 ]+/g,'').replace(/^[、。，．,.;；:：!！?？]+|[、。，．,.;；:：!！?？]+$/g,'').trim();
   }
@@ -108,6 +111,20 @@
     if(['〇','○','◯','マル','まる','true','正解','はい','yes'].indexOf(x)>-1)return 'T';
     if(['✕','×','✖','バツ','ばつ','false','不正解','いいえ','no'].indexOf(x)>-1)return 'F';
     return x;
+  }
+
+  /* ===== 修正: 複数正解テキストを分割 ===== */
+  function splitCorrectTexts(texts){
+    var out=[];
+    (texts||[]).forEach(function(t){
+      if(!t)return;
+      var parts=String(t).split(/[,、，]/);
+      parts.forEach(function(p){
+        var s=p.trim();
+        if(s)out.push(s);
+      });
+    });
+    return out;
   }
 
   function detect(){
@@ -247,7 +264,7 @@
     tick();
   }
 
-  /* ===== 問題データの取得（gameBlocks / questions 両対応・content オブジェクト形式対応） ===== */
+  /* ===== 問題データの取得 ===== */
   function looksLikeQuestion(b){
     return !!b&&typeof b==='object'&&typeof (b.question||b.title)==='string'&&Array.isArray(b.choices);
   }
@@ -274,16 +291,17 @@
     var content=d.content;
     if(typeof content==='string'){
       try{content=JSON.parse(content);}catch(e){return;}
-      if(typeof content==='string'){try{content=JSON.parse(content);}catch(e){}} /* 二重エンコード対策 */
+      if(typeof content==='string'){try{content=JSON.parse(content);}catch(e){}}
     }
+    /* ===== 修正: interlude 時に autoAnswerLastKey をリセット ===== */
     if(d.id===128&&typeof content==='boolean'){
       S.phase=content?'quiz':'interlude';
+      if(!content){ S.autoAnswerLastKey=null; LOG('autoAnswerLastKey reset (interlude)'); }
       LOG('phase via id=128:', S.phase);
       return;
     }
     if(!content||typeof content!=='object')return;
 
-    /* 個別問題ペイロード（id に依存せず構造で判定） */
     var qTitle=content.title||content.question||'';
     if(typeof qTitle==='string'&&qTitle&&Array.isArray(content.choices)){
       var idx=(typeof content.gameBlockIndex==='number')?content.gameBlockIndex:
@@ -310,7 +328,6 @@
       return;
     }
 
-    /* 最初に取得した問題一覧 */
     if(!raw||raw.indexOf('gameBlocks')!==-1||raw.indexOf('questions')!==-1){
       var blocks=findQuestionList(content);
       if(blocks){
@@ -357,7 +374,7 @@
   }
   window.__xmiIOLRRKahoot={state:S};
 
-  /* ===== WS ハブ登録（自前 prototype 書き換えはしない） ===== */
+  /* ===== WS ハブ登録 ===== */
   var hub = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
   var wsHandler = null;
   if(hub && typeof hub.add==='function'){
@@ -458,7 +475,13 @@
   rAns.appendChild(makeLabel('自動回答'));
   var swAns=makeSwitch(false,function(on){
     S.autoAnswerOn=on;
-    if(on){toast('自動回答 ON','ok');scheduleAutoAnswer();}
+    if(on){
+      /* ===== 修正: ON時に autoAnswerLastKey をリセット ===== */
+      S.autoAnswerLastKey=null;
+      LOG('autoAnswerLastKey reset (ON)');
+      toast('自動回答 ON','ok');
+      scheduleAutoAnswer();
+    }
     else{
       if(S.autoAnswerTimer){clearTimeout(S.autoAnswerTimer);S.autoAnswerTimer=null;}
       toast('自動回答 OFF','ok');
@@ -506,30 +529,31 @@
   function mkInfo(texts,indices,source){
     return {texts:(texts||[]).filter(function(t){return t&&t.length;}),indices:indices||[],source:source};
   }
+
   function blockInfo(b,source){
     var texts=[],indices=[];
     b.choices.forEach(function(c,i){
       if(c.correct){indices.push(i);if(c.answer)texts.push(c.answer.trim());}
     });
-    return (texts.length||indices.length)?mkInfo(texts,indices,source):null;
+    if(!texts.length&&!indices.length)return null;
+    return mkInfo(splitCorrectTexts(texts),indices,source);
   }
+
   function getCurrentCorrectTexts(){
     var titleEl=$('[data-functional-selector="block-title"]');
     var domTitle=titleEl?titleEl.textContent.trim():'';
     var nt=normText(domTitle);
     if(nt){
-      /* 1) 個別問題ペイロード（最新優先・タイトル照合） */
       if(S.wsLastIndex!=null&&S.wsQuestions[S.wsLastIndex]){
         var q0=S.wsQuestions[S.wsLastIndex];
         if(titleMatch(domTitle,q0.title)&&(q0.correctTexts.length||q0.correctIndices.length))
-          return mkInfo(q0.correctTexts,q0.correctIndices,'ws');
+          return mkInfo(splitCorrectTexts(q0.correctTexts),q0.correctIndices,'ws');
       }
       for(var k in S.wsQuestions){
         var q=S.wsQuestions[k];
         if(q&&titleMatch(domTitle,q.title)&&(q.correctTexts.length||q.correctIndices.length))
-          return mkInfo(q.correctTexts,q.correctIndices,'ws-title');
+          return mkInfo(splitCorrectTexts(q.correctTexts),q.correctIndices,'ws-title');
       }
-      /* 2) 最初に取得した問題一覧とのタイトル照合 */
       for(var i=0;i<S.blocks.length;i++){
         if(titleMatch(domTitle,S.blocks[i].question)){
           var bi=blockInfo(S.blocks[i],'blocks');
@@ -537,15 +561,11 @@
         }
       }
     }else{
-      /* 画面タイトルが取れない場合のみ最新データで代替 */
+      /* ===== 修正: blocks-last フォールバックを廃止（誤回答防止） ===== */
       if(S.wsLastIndex!=null&&S.wsQuestions[S.wsLastIndex]){
         var q1=S.wsQuestions[S.wsLastIndex];
         if(q1.correctTexts.length||q1.correctIndices.length)
-          return mkInfo(q1.correctTexts,q1.correctIndices,'ws-last');
-      }
-      if(S.blocks.length&&S.currentIndex>=0&&S.blocks[S.currentIndex]){
-        var b1=blockInfo(S.blocks[S.currentIndex],'blocks-last');
-        if(b1)return b1;
+          return mkInfo(splitCorrectTexts(q1.correctTexts),q1.correctIndices,'ws-last');
       }
     }
     return null;
@@ -557,6 +577,9 @@
     var domTitle=titleEl?titleEl.textContent.trim():'';
     var key=domType+'||'+normText(domTitle);
     if(S.autoAnswerLastKey===key) return false;
+
+    /* ===== 修正: unknown は問題画面ではないのでスキップ（キーを消費しない） ===== */
+    if(domType==='unknown') return false;
 
     var info=getCurrentCorrectTexts();
     LOG('autoAnswerOnce: domType='+domType+' title='+domTitle.slice(0,24)+
@@ -570,6 +593,7 @@
       var isMulti=domType==='multi_select';
       var isTF=domType==='true_false';
       var clicked=0;
+      var clickedIndices=[];
       for(var i=0;i<btns.length;i++){
         var btn=btns[i];
         var textEl=btn.querySelector('[data-functional-selector^="question-choice-text-"]');
@@ -579,16 +603,17 @@
           var na=normText(t),nb=normText(txt);return na!==''&&na===nb;
         });
         if(match){
-          reactClick(btn);clicked++;
+          reactClick(btn);clicked++;clickedIndices.push(i);
           LOG('  -> clicked', txt);
           if(!isMulti)break;
         }
       }
-      /* テキストが一致しない（画像選択肢等）場合は正解インデックスで押下 */
       if(!clicked&&info.indices.length){
         for(var j=0;j<info.indices.length;j++){
-          var b2=getChoiceButton(info.indices[j]);
-          if(b2){reactClick(b2);clicked++;LOG('  -> clicked by index',info.indices[j]);if(!isMulti)break;}
+          var idx=info.indices[j];
+          if(clickedIndices.indexOf(idx)>-1)continue;
+          var b2=getChoiceButton(idx);
+          if(b2){reactClick(b2);clicked++;LOG('  -> clicked by index',idx);if(!isMulti)break;}
         }
       }
       if(clicked){
@@ -672,7 +697,7 @@
     }, getAnswerDelayMs());
   }
 
-  /* ---- Island 3: Auto Charge（存在する間ずっと長押し） ---- */
+  /* ---- Island 3: Auto Charge ---- */
   var isChg=makeIsland();
   var rChg=makeRow();
   rChg.appendChild(makeLabel('Auto Charge'));
@@ -746,7 +771,6 @@
     S.chargeHeldEl=null;
     if(rel)rel();
   }
-  /* 押下を開始し、解放はボタン消失・OFF・cleanup 時のみ行う */
   function holdPress(el){
     if(!el||S.chargeHeldEl===el)return;
     if(S.chargeHeldEl)releaseCharge();
@@ -790,7 +814,6 @@
     }
     var held=S.chargeHeldEl;
     if(held){
-      /* 存在し続けている間は解放しない（ずっと長押し） */
       if(held.isConnected&&btns.indexOf(held)>-1&&!held.disabled){refreshChargeInfo();return;}
       releaseCharge();
     }
@@ -811,7 +834,6 @@
     for(var i=0;i<muts.length;i++){
       var m=muts[i];
       if(root.contains(m.target))continue;
-      /* 保持中ボタン（またはその祖先）の除去を検出 */
       if(held&&m.removedNodes){
         for(var r=0;r<m.removedNodes.length;r++){
           var rn=m.removedNodes[r];
@@ -837,7 +859,6 @@
     scanActionButtons();
     S.autoChargeObserver=new MutationObserver(onChargeMutations);
     S.autoChargeObserver.observe(document.body,{childList:true,subtree:true});
-    /* 保険: 属性変化（disabled 等）の取りこぼし防止 */
     S.autoChargeTimer=setInterval(scanActionButtons,1000);
   }
   function stopAutoCharge(){
@@ -850,7 +871,7 @@
     chargeInfo.textContent='action-button 検出: -';
   }
 
-  /* ===== クリーンアップ（規約9） ===== */
+  /* ===== クリーンアップ ===== */
   window.__xmiIOLRRUI=root;
   if(typeof window.xmiIOL.onCleanup==='function'){
     window.xmiIOL.onCleanup(function(){

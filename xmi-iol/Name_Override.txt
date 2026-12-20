@@ -15,7 +15,9 @@
   var ORIGINAL_NAME = '';
 
   var STORAGE_KEY = '__xmiIOLNameOverrideDisplay';
+  var ANIM_KEY = '__xmiIOLNameOverrideAnim';
   var MARK_ATTR = 'data-xmi-name-override';
+  var SPLIT_ATTR = 'data-xmi-char-split';
   var ANIM_STYLE_ID = 'xmiIOLNameAnimStyle';
   var ANIM_PROFILE_URL = 'https://shieldwillow.github.io/SWs-Client-js/xmi-iol/Name_AnimProfile.yaml';
 
@@ -32,6 +34,7 @@
   var currentAnimVars = {};
   var currentPixiTint = null;
   var currentAnimSplit = false;
+  var cachedAnimCfg = null;
 
   // ==========================================
   // フォント
@@ -50,7 +53,7 @@
   ensureFontLink();
 
   // ==========================================
-  // 表示名の永続化
+  // 永続化
   // ==========================================
   function loadDisplayName() {
     try {
@@ -59,7 +62,6 @@
     } catch (e) {}
     return DISPLAY_NAME;
   }
-
   function saveDisplayName() {
     try {
       if (DISPLAY_NAME === 'DISPLAY_NAME') {
@@ -69,7 +71,19 @@
       }
     } catch (e) {}
   }
-
+  function loadAnimName() {
+    try {
+      var v = localStorage.getItem(ANIM_KEY);
+      if (typeof v === 'string' && v.length > 0) return v;
+    } catch (e) {}
+    return null;
+  }
+  function saveAnimName(name) {
+    try {
+      if (name) localStorage.setItem(ANIM_KEY, name);
+      else localStorage.removeItem(ANIM_KEY);
+    } catch (e) {}
+  }
   DISPLAY_NAME = loadDisplayName();
 
   // ==========================================
@@ -78,24 +92,16 @@
   function extractPlayerName(type, ws, data) {
     if (type !== 'message') return null;
     if (typeof data !== 'string') return null;
-
     var list;
-    try {
-      list = JSON.parse(data);
-    } catch (e) {
-      return null;
-    }
+    try { list = JSON.parse(data); } catch (e) { return null; }
     if (!Array.isArray(list)) list = [list];
-
     for (var i = 0; i < list.length; i++) {
       var m = list[i];
       if (!m || typeof m !== 'object') continue;
       if (String(m.channel || '') !== '/service/player') continue;
-
       var d = m.data;
       if (!d || typeof d !== 'object') continue;
       if (Number(d.id) !== 14) continue;
-
       var content = d.content;
       if (typeof content === 'string') {
         try {
@@ -118,9 +124,8 @@
     if (!name) return;
     if (name === ORIGINAL_NAME) return;
     ORIGINAL_NAME = name;
-    if (observerActive) {
-      withApplyGuard(function () { syncShadowText(); });
-    }
+    // Observer 非作動でも、名前取得時点で一度反映する
+    withApplyGuard(function () { syncShadowText(); });
     updateInfo();
   }
 
@@ -133,7 +138,6 @@
       hub = window.xmiIOL.ws;
     }
     if (!hub) {
-      console.warn('[NameOverride] WS hook not found, retrying...');
       if (!wsRetryTimer) {
         wsRetryTimer = setTimeout(function () {
           wsRetryTimer = null;
@@ -187,16 +191,16 @@
       if (!marked) el.setAttribute(MARK_ATTR, '1');
       return;
     }
-
     if (txt === ORIGINAL_NAME || marked) {
       el.textContent = DISPLAY_NAME;
       el.setAttribute(MARK_ATTR, '1');
+      el.removeAttribute(SPLIT_ATTR); // 再分割を許可
       return;
     }
-
     if (ORIGINAL_NAME && txt.indexOf(ORIGINAL_NAME) !== -1) {
       el.textContent = DISPLAY_NAME;
       el.setAttribute(MARK_ATTR, '1');
+      el.removeAttribute(SPLIT_ATTR);
     }
   }
 
@@ -207,6 +211,7 @@
     if (txt === DISPLAY_NAME || marked) {
       el.textContent = ORIGINAL_NAME;
       el.removeAttribute(MARK_ATTR);
+      el.removeAttribute(SPLIT_ATTR);
     }
   }
 
@@ -229,11 +234,9 @@
   }
 
   // 汎用文字分割
-  // 各文字を <span class="xmi-char"> にし、--xmi-char-index を付与
   function splitChars(el) {
     if (!el) return;
-    if (el.getAttribute('data-xmi-char-split') === '1') return;
-
+    if (el.getAttribute(SPLIT_ATTR) === '1') return;
     var text = normalizeText(el);
     if (!text) return;
 
@@ -251,23 +254,24 @@
       span.style.setProperty('--xmi-char-index', String(i));
       el.appendChild(span);
     }
-
-    el.setAttribute('data-xmi-char-split', '1');
+    el.setAttribute(SPLIT_ATTR, '1');
   }
 
   function unsplitChars() {
-    var els = document.querySelectorAll('[data-xmi-char-split="1"]');
+    var els = document.querySelectorAll('[' + SPLIT_ATTR + '="1"]');
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       var txt = normalizeText(el);
       while (el.firstChild) el.removeChild(el.firstChild);
       el.textContent = txt;
-      el.removeAttribute('data-xmi-char-split');
+      el.removeAttribute(SPLIT_ATTR);
     }
   }
 
   function syncShadowText() {
-    if (!ORIGINAL_NAME || !DISPLAY_NAME) return;
+    var namesReady = !!(ORIGINAL_NAME && DISPLAY_NAME);
+    var needSplit = currentAnimSplit;
+    if (!namesReady && !needSplit) return;
 
     var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
     for (var i = 0; i < nickEls.length; i++) {
@@ -275,27 +279,28 @@
       var root = findShadowRoot(nick);
       if (root) {
         var parts = collectShadowTextParts(root);
-        for (var a = 0; a < parts.hidden.length; a++) applyNameToEl(parts.hidden[a]);
-        for (var b = 0; b < parts.shadow.length; b++) {
-          applyNameToEl(parts.shadow[b]);
-          if (currentAnimSplit) splitChars(parts.shadow[b]);
+        if (namesReady) {
+          for (var a = 0; a < parts.hidden.length; a++) applyNameToEl(parts.hidden[a]);
+          for (var b = 0; b < parts.shadow.length; b++) applyNameToEl(parts.shadow[b]);
+          for (var c = 0; c < parts.text.length; c++) applyNameToEl(parts.text[c]);
         }
-        for (var c = 0; c < parts.text.length; c++) {
-          applyNameToEl(parts.text[c]);
-          if (currentAnimSplit) splitChars(parts.text[c]);
+        if (needSplit) {
+          for (var d = 0; d < parts.shadow.length; d++) splitChars(parts.shadow[d]);
+          for (var e = 0; e < parts.text.length; e++) splitChars(parts.text[e]);
         }
-      } else {
+      } else if (namesReady) {
         applyNameToEl(nick);
-        if (currentAnimSplit) splitChars(nick);
       }
+      if (needSplit) splitChars(nick);
     }
+
+    if (!namesReady) return;
 
     var app = window.__PIXI_APP__;
     if (!app || !app.stage) return;
 
-    function traverseAndReplace(node) {
+    (function traverseAndReplace(node) {
       if (!node) return;
-
       if (typeof node.text === 'string') {
         if (node.text === ORIGINAL_NAME) {
           node.text = DISPLAY_NAME;
@@ -306,7 +311,6 @@
           node.text = DISPLAY_NAME;
           node.__xmiNameOverride = true;
         }
-
         if (node.__xmiNameOverride) {
           if (node._textureID !== undefined) node._textureID = -1;
           if (node._transformID !== undefined) node._transformID = -1;
@@ -319,15 +323,12 @@
           }
         }
       }
-
       if (node.children && Array.isArray(node.children)) {
-        for (var d = 0; d < node.children.length; d++) {
-          traverseAndReplace(node.children[d]);
+        for (var j = 0; j < node.children.length; j++) {
+          traverseAndReplace(node.children[j]);
         }
       }
-    }
-
-    traverseAndReplace(app.stage);
+    })(app.stage);
   }
 
   function revertAll() {
@@ -366,8 +367,8 @@
           }
         }
         if (node.children && Array.isArray(node.children)) {
-          for (var j = 0; j < node.children.length; j++) {
-            traverseAndRevert(node.children[j]);
+          for (var k = 0; k < node.children.length; k++) {
+            traverseAndRevert(node.children[k]);
           }
         }
       })(app.stage);
@@ -375,7 +376,7 @@
   }
 
   // ==========================================
-  // 名前装飾（CSS）の適用
+  // 名前装飾 CSS
   // ==========================================
   function ensureAnimStyle() {
     var st = document.getElementById(ANIM_STYLE_ID);
@@ -401,19 +402,23 @@
   }
 
   function applyAnimCss(css, profileName, vars, pixiTint, split) {
+    var wasSplit = currentAnimSplit;
+    var willSplit = split === true;
+
     currentAnimCss = css || '';
     currentAnimProfileName = profileName || '';
     currentAnimVars = vars || {};
     currentPixiTint = (pixiTint !== undefined && pixiTint !== null && pixiTint !== '')
       ? pixiTint : null;
-    currentAnimSplit = split === true;
+    currentAnimSplit = willSplit;
 
     var st = ensureAnimStyle();
     st.textContent = buildVarsCss(currentAnimVars) + '\n' + currentAnimCss;
 
-    if (observerActive) {
-      withApplyGuard(function () { syncShadowText(); });
-    }
+    withApplyGuard(function () {
+      if (wasSplit && !willSplit) unsplitChars();
+      syncShadowText();
+    });
   }
 
   function clearAnimCss() {
@@ -424,9 +429,7 @@
     currentAnimSplit = false;
     var st = document.getElementById(ANIM_STYLE_ID);
     if (st) st.textContent = '';
-    if (observerActive) {
-      withApplyGuard(function () { unsplitChars(); });
-    }
+    withApplyGuard(function () { unsplitChars(); });
   }
 
   // 簡易 YAML パーサ
@@ -480,7 +483,6 @@
           if (cInd < childIndent) break;
           var cKey = cm[2].replace(/^["']|["']$/g, '');
           var cVal = cm[3];
-
           if (cVal === '|' || cVal === '>' || cVal === '|-' || cVal === '>-') {
             i++;
             var cIndent2 = null;
@@ -508,16 +510,19 @@
       out[key] = val.replace(/^["']|["']$/g, '');
       i++;
     }
-
     return out;
   }
 
-  function fetchAnimProfile() {
+  function fetchAnimProfile(force) {
+    if (cachedAnimCfg && !force) {
+      return Promise.resolve(cachedAnimCfg);
+    }
     return fetch(ANIM_PROFILE_URL, { cache: 'no-store' }).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.text();
     }).then(function (text) {
-      return parseAnimYaml(text);
+      cachedAnimCfg = parseAnimYaml(text);
+      return cachedAnimCfg;
     });
   }
 
@@ -562,7 +567,7 @@
   }
 
   // ==========================================
-  // MutationObserver
+  // Observer / タイマー
   // ==========================================
   function startObserver() {
     if (nicknameObserver) return;
@@ -586,9 +591,6 @@
     }
   }
 
-  // ==========================================
-  // タイマー同期
-  // ==========================================
   function startSync() {
     if (intervalId) return;
     withApplyGuard(function () { syncShadowText(); });
@@ -612,176 +614,110 @@
   // ==========================================
   var panel = window.xmiIOL.addTab('name-override', 'Name Override');
   panel.style.cssText = [
-    'display:flex',
-    'flex-direction:column',
-    'gap:8px',
-    'padding:8px',
+    'display:flex', 'flex-direction:column', 'gap:8px', 'padding:8px',
     'box-sizing:border-box',
     'font-family:"Zen Kurenaido",system-ui,sans-serif',
-    'font-size:12px',
-    'color:#1e293b',
-    'width:100%',
-    'min-width:0'
+    'font-size:12px', 'color:#1e293b', 'width:100%', 'min-width:0'
   ].join(';');
 
   function makeIsland() {
     var d = document.createElement('div');
     d.style.cssText = [
-      'border-radius:4px',
-      'background:rgba(255,255,255,0.38)',
+      'border-radius:4px', 'background:rgba(255,255,255,0.38)',
       'border:1px solid rgba(30,41,59,0.14)',
       'backdrop-filter:blur(2px) saturate(100%)',
       '-webkit-backdrop-filter:blur(2px) saturate(100%)',
-      'padding:8px 10px',
-      'box-sizing:border-box',
-      'display:flex',
-      'flex-direction:column',
-      'gap:6px',
-      'min-width:0'
+      'padding:8px 10px', 'box-sizing:border-box',
+      'display:flex', 'flex-direction:column', 'gap:6px', 'min-width:0'
     ].join(';');
     return d;
   }
-
   function makeRow() {
     var d = document.createElement('div');
     d.style.cssText = [
-      'display:flex',
-      'align-items:center',
-      'justify-content:space-between',
-      'gap:8px',
-      'min-height:22px',
-      'min-width:0',
-      'flex-wrap:nowrap'
+      'display:flex', 'align-items:center', 'justify-content:space-between',
+      'gap:8px', 'min-height:22px', 'min-width:0', 'flex-wrap:nowrap'
     ].join(';');
     return d;
   }
-
   function makeLabel(text) {
     var s = document.createElement('span');
     s.textContent = text;
     s.style.cssText = 'font-size:12px;color:#475569;letter-spacing:0.02em;flex:0 0 auto;';
     return s;
   }
-
   function makeTextInput(value, placeholder) {
     var inp = document.createElement('input');
     inp.type = 'text';
     inp.value = value || '';
     inp.placeholder = placeholder || '';
     inp.style.cssText = [
-      'flex:1 1 auto',
-      'min-width:0',
-      'width:100%',
-      'height:28px',
-      'line-height:28px',
-      'box-sizing:border-box',
-      'padding:0 6px',
-      'border-radius:4px',
-      'border:1px solid rgba(30,41,59,0.16)',
+      'flex:1 1 auto', 'min-width:0', 'width:100%', 'height:28px',
+      'line-height:28px', 'box-sizing:border-box', 'padding:0 6px',
+      'border-radius:4px', 'border:1px solid rgba(30,41,59,0.16)',
       'background:rgba(255,255,255,0.55)',
       'backdrop-filter:blur(2px) saturate(100%)',
       '-webkit-backdrop-filter:blur(2px) saturate(100%)',
-      'color:#1e293b',
-      'font-size:12px',
-      'font-family:"Zen Kurenaido",system-ui,sans-serif',
-      'outline:none'
+      'color:#1e293b', 'font-size:12px',
+      'font-family:"Zen Kurenaido",system-ui,sans-serif', 'outline:none'
     ].join(';');
-    inp.addEventListener('focus', function () {
-      inp.style.boxShadow = '0 0 0 1px #0369a1';
-    });
-    inp.addEventListener('blur', function () {
-      inp.style.boxShadow = '';
-    });
+    inp.addEventListener('focus', function () { inp.style.boxShadow = '0 0 0 1px #0369a1'; });
+    inp.addEventListener('blur', function () { inp.style.boxShadow = ''; });
     return inp;
   }
-
   function makeSelect() {
     var s = document.createElement('select');
     s.style.cssText = [
-      'flex:1 1 auto',
-      'min-width:0',
-      'height:28px',
-      'box-sizing:border-box',
-      'padding:0 6px',
-      'border-radius:4px',
-      'border:1px solid rgba(30,41,59,0.16)',
+      'flex:1 1 auto', 'min-width:0', 'height:28px',
+      'box-sizing:border-box', 'padding:0 6px',
+      'border-radius:4px', 'border:1px solid rgba(30,41,59,0.16)',
       'background:rgba(255,255,255,0.55)',
       'backdrop-filter:blur(2px) saturate(100%)',
       '-webkit-backdrop-filter:blur(2px) saturate(100%)',
-      'color:#1e293b',
-      'font-size:12px',
-      'font-family:"Zen Kurenaido",system-ui,sans-serif',
-      'outline:none'
+      'color:#1e293b', 'font-size:12px',
+      'font-family:"Zen Kurenaido",system-ui,sans-serif', 'outline:none'
     ].join(';');
     return s;
   }
-
   function makeButton(text, primary) {
     var b = document.createElement('button');
     b.type = 'button';
     b.textContent = text;
     if (primary) {
       b.style.cssText = [
-        'width:100%',
-        'height:32px',
-        'padding:0 14px',
-        'box-sizing:border-box',
-        'border:1px solid rgba(30,41,59,0.16)',
-        'border-radius:4px',
-        'background:rgba(255,255,255,0.55)',
+        'width:100%', 'height:32px', 'padding:0 14px',
+        'box-sizing:border-box', 'border:1px solid rgba(30,41,59,0.16)',
+        'border-radius:4px', 'background:rgba(255,255,255,0.55)',
         'backdrop-filter:blur(2px) saturate(100%)',
         '-webkit-backdrop-filter:blur(2px) saturate(100%)',
-        'color:#0369a1',
-        'font-family:"Zen Kurenaido",system-ui,sans-serif',
-        'font-weight:bold',
-        'font-size:13px',
-        'cursor:pointer',
-        'transition:background .2s, transform .1s',
-        'outline:none',
+        'color:#0369a1', 'font-family:"Zen Kurenaido",system-ui,sans-serif',
+        'font-weight:bold', 'font-size:13px', 'cursor:pointer',
+        'transition:background .2s, transform .1s', 'outline:none',
         'flex:0 0 auto'
       ].join(';');
     } else {
       b.style.cssText = [
-        'flex:0 0 auto',
-        'height:28px',
-        'padding:0 12px',
-        'box-sizing:border-box',
-        'border:1px solid rgba(30,41,59,0.16)',
-        'border-radius:4px',
-        'background:rgba(255,255,255,0.55)',
+        'flex:0 0 auto', 'height:28px', 'padding:0 12px',
+        'box-sizing:border-box', 'border:1px solid rgba(30,41,59,0.16)',
+        'border-radius:4px', 'background:rgba(255,255,255,0.55)',
         'backdrop-filter:blur(2px) saturate(100%)',
         '-webkit-backdrop-filter:blur(2px) saturate(100%)',
-        'color:#1e293b',
-        'font-family:"Zen Kurenaido",system-ui,sans-serif',
-        'font-weight:bold',
-        'font-size:12px',
-        'cursor:pointer',
-        'transition:background .2s, transform .1s',
-        'outline:none'
+        'color:#1e293b', 'font-family:"Zen Kurenaido",system-ui,sans-serif',
+        'font-weight:bold', 'font-size:12px', 'cursor:pointer',
+        'transition:background .2s, transform .1s', 'outline:none'
       ].join(';');
     }
-    b.addEventListener('mouseenter', function () {
-      b.style.background = 'rgba(255,255,255,0.75)';
-    });
+    b.addEventListener('mouseenter', function () { b.style.background = 'rgba(255,255,255,0.75)'; });
     b.addEventListener('mouseleave', function () {
       b.style.background = 'rgba(255,255,255,0.55)';
       b.style.transform = '';
     });
-    b.addEventListener('mousedown', function () {
-      b.style.transform = primary ? 'scale(0.98)' : 'scale(0.97)';
-    });
-    b.addEventListener('mouseup', function () {
-      b.style.transform = '';
-    });
-    b.addEventListener('focus', function () {
-      b.style.boxShadow = '0 0 0 1px #0369a1';
-    });
-    b.addEventListener('blur', function () {
-      b.style.boxShadow = '';
-    });
+    b.addEventListener('mousedown', function () { b.style.transform = primary ? 'scale(0.98)' : 'scale(0.97)'; });
+    b.addEventListener('mouseup', function () { b.style.transform = ''; });
+    b.addEventListener('focus', function () { b.style.boxShadow = '0 0 0 1px #0369a1'; });
+    b.addEventListener('blur', function () { b.style.boxShadow = ''; });
     return b;
   }
-
   function makeStatus(text) {
     var s = document.createElement('div');
     s.textContent = text;
@@ -789,74 +725,57 @@
     return s;
   }
 
-  // --- アイランド1：表示名設定 ---
+  // アイランド1：表示名
   var islandNames = makeIsland();
-
   var rowDisp = makeRow();
   rowDisp.appendChild(makeLabel('表示名'));
   var inputDisp = makeTextInput(DISPLAY_NAME, '表示したい名前');
   rowDisp.appendChild(inputDisp);
   islandNames.appendChild(rowDisp);
-
   panel.appendChild(islandNames);
 
-  // --- アイランド2：名前装飾 ---
+  // アイランド2：装飾
   var islandAnim = makeIsland();
-
   var rowAnim = makeRow();
   rowAnim.appendChild(makeLabel('装飾プロファイル'));
   var animSelect = makeSelect();
   rowAnim.appendChild(animSelect);
   islandAnim.appendChild(rowAnim);
-
   var animStatus = makeStatus('未読込');
   islandAnim.appendChild(animStatus);
-
   panel.appendChild(islandAnim);
 
-  // --- アイランド3：実行制御 ---
+  // アイランド3：実行制御
   var islandControl = makeIsland();
-
   var rowStatus = makeRow();
   rowStatus.appendChild(makeLabel('状態'));
   var statusEl = makeStatus('停止中');
   rowStatus.appendChild(statusEl);
   islandControl.appendChild(rowStatus);
-
   var btnApply = makeButton('適用', true);
   islandControl.appendChild(btnApply);
-
   var btnRevert = makeButton('元に戻す', true);
   btnRevert.style.color = '#991b1b';
   islandControl.appendChild(btnRevert);
-
   panel.appendChild(islandControl);
 
-  // --- アイランド4：情報 ---
+  // アイランド4：情報
   var islandInfo = makeIsland();
   var rowInfoTitle = makeRow();
   rowInfoTitle.appendChild(makeLabel('情報'));
   islandInfo.appendChild(rowInfoTitle);
-
   var infoCard = document.createElement('div');
   infoCard.style.cssText = [
-    'padding:6px 8px',
-    'border-radius:4px',
+    'padding:6px 8px', 'border-radius:4px',
     'background:rgba(255,255,255,0.55)',
     'border:1px solid rgba(30,41,59,0.16)',
     'backdrop-filter:blur(2px) saturate(100%)',
     '-webkit-backdrop-filter:blur(2px) saturate(100%)',
-    'font-size:10px',
-    'line-height:1.4',
-    'color:#1e3a8a',
-    'white-space:pre-wrap',
-    'word-break:break-word',
-    'max-height:80px',
-    'overflow-y:auto',
-    'min-width:0'
+    'font-size:10px', 'line-height:1.4', 'color:#1e3a8a',
+    'white-space:pre-wrap', 'word-break:break-word',
+    'max-height:80px', 'overflow-y:auto', 'min-width:0'
   ].join(';');
   islandInfo.appendChild(infoCard);
-
   panel.appendChild(islandInfo);
 
   function updateInfo() {
@@ -871,11 +790,11 @@
   updateInfo();
 
   // ==========================================
-  // 装飾プロファイルの読み込み（初回のみ）
+  // 装飾プロファイル読み込み（初回のみ）
   // ==========================================
   function loadAnimProfilesOnce() {
     animStatus.textContent = '読込中...';
-    return fetchAnimProfile().then(function (cfg) {
+    return fetchAnimProfile(true).then(function (cfg) {
       animSelect.innerHTML = '';
       var optNone = document.createElement('option');
       optNone.value = '';
@@ -890,15 +809,11 @@
           opt.textContent = keys[i];
           animSelect.appendChild(opt);
         }
-        if (cfg.default && cfg.profiles[cfg.default]) {
-          animSelect.value = cfg.default;
-        }
       } else if (cfg.css) {
-        var opt = document.createElement('option');
-        opt.value = 'css';
-        opt.textContent = 'css';
-        animSelect.appendChild(opt);
-        animSelect.value = 'css';
+        var optCss = document.createElement('option');
+        optCss.value = 'css';
+        optCss.textContent = 'css';
+        animSelect.appendChild(optCss);
       }
 
       animStatus.textContent = '読込完了 (' + (animSelect.options.length - 1) + '件)';
@@ -920,21 +835,21 @@
     }
     DISPLAY_NAME = d;
     saveDisplayName();
-    startObserver();
+
+    if (!observerActive) startObserver();
     withApplyGuard(function () { syncShadowText(); });
-    if (!isInitialized) {
-      startSync();
-    }
+    if (!isInitialized) startSync();
+
     var sel = animSelect.value;
+    saveAnimName(sel || null);
     if (sel) {
       applyAnimProfile(sel).then(function (r) {
-        if (r && r.applied) {
-          animStatus.textContent = '適用中: ' + r.name;
-        }
+        if (r && r.applied) animStatus.textContent = '適用中: ' + r.name;
       });
     } else {
       clearAnimCss();
     }
+
     statusEl.textContent = '実行中（Observer作動）';
     updateInfo();
   });
@@ -944,6 +859,8 @@
     stopSync();
     clearAnimCss();
     withApplyGuard(function () { revertAll(); });
+    saveAnimName(null);
+    animSelect.value = '';
     statusEl.textContent = '停止中（元に戻しました）';
     animStatus.textContent = '未適用';
     updateInfo();
@@ -951,15 +868,23 @@
 
   animSelect.addEventListener('change', function () {
     var sel = animSelect.value;
+    saveAnimName(sel || null);
+
     if (!sel) {
       clearAnimCss();
       animStatus.textContent = 'なし';
       updateInfo();
       return;
     }
+
+    // アニメーション選択時は自動で Observer を起動して即時反映
+    if (!observerActive) startObserver();
+    if (!isInitialized) startSync();
+
     applyAnimProfile(sel).then(function (r) {
       if (r && r.applied) {
         animStatus.textContent = '適用中: ' + r.name;
+        statusEl.textContent = '実行中（Observer作動）';
       } else if (r && r.error) {
         animStatus.textContent = '適用失敗: ' + r.error;
       }
@@ -977,7 +902,34 @@
       return;
     }
     statusEl.textContent = '停止中';
-    loadAnimProfilesOnce();
+    loadAnimProfilesOnce().then(function (cfg) {
+      if (!cfg) return;
+      // 保存済みアニメーションがあれば復元
+      var savedAnim = loadAnimName();
+      if (savedAnim) {
+        var exists = false;
+        for (var i = 0; i < animSelect.options.length; i++) {
+          if (animSelect.options[i].value === savedAnim) { exists = true; break; }
+        }
+        if (exists) {
+          animSelect.value = savedAnim;
+          // 保存状態を復元
+          if (!observerActive) startObserver();
+          if (!isInitialized) startSync();
+          withApplyGuard(function () { syncShadowText(); });
+          applyAnimProfile(savedAnim).then(function (r) {
+            if (r && r.applied) {
+              animStatus.textContent = '復元: ' + r.name;
+              statusEl.textContent = '実行中（Observer作動）';
+            }
+          });
+        }
+      } else if (cfg.default && cfg.profiles && cfg.profiles[cfg.default]) {
+        // デフォルトがある場合も選択状態にしておく（自動適用はしない）
+        animSelect.value = cfg.default;
+      }
+      updateInfo();
+    });
     updateInfo();
   }
 
@@ -1004,7 +956,6 @@
       window.__xmiIOLNameOverride = null;
     });
   }
-
   window.addEventListener('beforeunload', cleanup);
 
   // ==========================================

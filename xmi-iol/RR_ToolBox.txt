@@ -1,9 +1,17 @@
 (function(){
   'use strict';
+  var LOG = function(){
+    var args = Array.prototype.slice.call(arguments);
+    console.log.apply(console, ['%c[RR ToolBox]', 'color:#0369a1;font-weight:bold;'].concat(args));
+  };
+  LOG('script start');
+
   if(!window.xmiIOL||typeof window.xmiIOL.addTab!=='function'){
-    console.warn('[RR ToolBox] xmi-iol not loaded');
+    console.warn('[RR ToolBox] xmi-iol not loaded — window.xmiIOL =', window.xmiIOL);
     return;
   }
+  LOG('xmiIOL OK', Object.keys(window.xmiIOL));
+
   var S=window.__xmiIOLRRState||{};
   window.__xmiIOLRRState=S;
   S.on=true;S.ws=null;S.cid=null;S.gid=null;S.nid=0;
@@ -16,26 +24,21 @@
     lk.id='xmiIOLFont';lk.rel='stylesheet';
     lk.href='https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap';
     document.head.appendChild(lk);
+    LOG('font link added');
+  } else {
+    LOG('font link already exists');
   }
 
   var COL = {
-    text:         '#1e293b',
-    subText:      '#334155',
-    label:        '#475569',
-    accent:       '#0369a1',
-    answer:       '#92400e',
-    ok:           '#166534',
-    danger:       '#991b1b',
-    info:         '#1e3a8a',
-    glassBg:      'rgba(255,255,255,0.55)',
-    glassBgHover: 'rgba(255,255,255,0.75)',
-    glassBorder:  'rgba(30,41,59,0.16)',
-    islandBg:     'rgba(255,255,255,0.38)',
-    islandBorder: 'rgba(30,41,59,0.14)',
-    radius:       '4px'
+    text:'#1e293b',subText:'#334155',label:'#475569',accent:'#0369a1',
+    answer:'#92400e',ok:'#166534',danger:'#991b1b',info:'#1e3a8a',
+    glassBg:'rgba(255,255,255,0.55)',glassBgHover:'rgba(255,255,255,0.75)',
+    glassBorder:'rgba(30,41,59,0.16)',islandBg:'rgba(255,255,255,0.38)',
+    islandBorder:'rgba(30,41,59,0.14)',radius:'4px'
   };
 
   function toast(m,c){
+    LOG('toast:', m, c||'');
     var t=document.createElement('div');
     t.textContent=m;
     var fg=COL.text, bc=COL.glassBorder;
@@ -64,10 +67,12 @@
   function parsePlayerContent(d){
     if(!d||typeof d.content!=='string') return;
     var content;
-    try{content=JSON.parse(d.content);}catch(_){return;}
+    try{content=JSON.parse(d.content);}catch(e){ LOG('player content parse fail', e.message, d.content.slice(0,80)); return; }
     if(!content||typeof content!=='object') return;
+    LOG('player content keys:', Object.keys(content).slice(0,20));
     var blocks=findGameBlocks(content);
     if(blocks){
+      LOG('gameBlocks found:', blocks.length);
       S.blocks=blocks.map(function(b,i){
         return {
           index:i,
@@ -83,16 +88,21 @@
       if(content.data&&typeof content.data.currentChallenge==='number'&&content.data.currentChallenge>=0){
         S.currentIndex=content.data.currentChallenge;
       }
+      LOG('S.blocks=', S.blocks.length, 'currentIndex=', S.currentIndex, 'phase=', S.phase);
+      LOG('current block:', S.blocks[S.currentIndex]);
+    } else {
+      LOG('no gameBlocks in content (depth<=6)');
     }
     if(d.id===128&&typeof content==='boolean'){
       S.phase=content?'quiz':'interlude';
+      LOG('phase via id=128:', S.phase);
     }
   }
 
   function ex(p,sock){
     try{
       var a=JSON.parse(p);
-      if(!Array.isArray(a))return;
+      if(!Array.isArray(a)){ LOG('ex: payload not array'); return; }
       for(var i=0;i<a.length;i++){
         var m=a[i];
         if(sock&&m.channel==='/service/controller')S.ws=sock;
@@ -104,27 +114,32 @@
           var n=parseInt(m.id,10);
           if(!isNaN(n)&&n>S.nid)S.nid=n;
         }
+        LOG('ws frame:', m.channel, 'id=', m.id, 'data.id=', d.id, 'data.type=', d.type);
         if(m.channel==='/service/player') parsePlayerContent(d);
       }
-    }catch(e){}
+    }catch(e){ LOG('ex error:', e.message); }
   }
   window.kahoot={state:S};
 
   var hub = window.__xmiIOL_WS || (window.xmiIOL && window.xmiIOL.ws);
+  LOG('hub =', hub, '__xmiIOL_WS=', window.__xmiIOL_WS, 'xmiIOL.ws=', window.xmiIOL && window.xmiIOL.ws);
   var wsHandler = null;
   if(hub && typeof hub.add==='function'){
     wsHandler = function(type, ws, data){
+      LOG('ws event:', type, 'len=', data ? data.length : 0);
       if((type==='send'||type==='message') && typeof data==='string'){
         ex(data, ws);
       }
     };
     hub.add(wsHandler);
     window.__xmiIOLRRWsHandler = wsHandler;
+    LOG('ws handler registered');
   } else {
-    console.warn('[RR ToolBox] __xmiIOL_WS not available');
+    console.warn('[RR ToolBox] __xmiIOL_WS not available — 監視できません');
   }
 
   var panel=window.xmiIOL.addTab('kho','RR ToolBox');
+  LOG('panel created:', panel);
   panel.innerHTML='';
   panel.style.cssText='font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text+';padding:0;';
 
@@ -170,6 +185,7 @@
     sw.onclick=function(){
       state=!state;
       render();
+      LOG('switch toggled:', state);
       if(onChange) onChange(state);
     };
     render();
@@ -204,11 +220,12 @@
   var btnInf=makePrimaryBtn('実行');
   isInf.appendChild(btnInf);
   btnInf.onclick=function(){
+    LOG('Infinity Charge clicked. S.ws=', S.ws, 'S.gid=', S.gid, 'S.cid=', S.cid);
     if(!S.ws){toast('No WS','fail');return;}
     S.nid++;
     var msg=[{id:String(S.nid),channel:'/service/controller',data:{gameid:S.gid,type:'message',host:'kahoot.it',id:125,content:'null'},clientId:S.cid,ext:{}}];
-    try{S.ws.send(JSON.stringify(msg));toast('Charge!','ok');}
-    catch(e){toast('Fail','fail');}
+    try{S.ws.send(JSON.stringify(msg));LOG('Charge sent:', msg);toast('Charge!','ok');}
+    catch(e){LOG('Charge send fail:', e.message);toast('Fail','fail');}
   };
   root.appendChild(isInf);
 
@@ -264,27 +281,35 @@
   }
 
   function findCorrectTexts(){
-    if(!S.blocks.length) return [];
+    if(!S.blocks.length) { LOG('findCorrectTexts: no blocks'); return []; }
     var cur=S.blocks[S.currentIndex];
-    if(!cur) return [];
-    return cur.choices.filter(function(c){return c.correct;}).map(function(c){return c.answer.trim();});
+    if(!cur) { LOG('findCorrectTexts: no current block. idx=', S.currentIndex, 'len=', S.blocks.length); return []; }
+    var arr=cur.choices.filter(function(c){return c.correct;}).map(function(c){return c.answer.trim();});
+    LOG('findCorrectTexts: current idx=', S.currentIndex, 'correct=', arr);
+    return arr;
   }
 
   function scheduleAutoAnswer(){
     if(!S.autoAnswerOn) return;
     if(S.autoAnswerTimer){clearTimeout(S.autoAnswerTimer);S.autoAnswerTimer=null;}
+    var delay=getAnswerDelayMs();
+    LOG('scheduleAutoAnswer in', delay, 'ms');
     S.autoAnswerTimer=setTimeout(function(){
       S.autoAnswerTimer=null;
       if(!S.autoAnswerOn) return;
+      LOG('autoAnswer tick');
       var answers=findCorrectTexts();
       if(answers.length){
         var btns=Array.from(document.querySelectorAll('[data-functional-selector^="answer-"]'));
+        LOG('answer buttons found:', btns.length);
         for(var i=0;i<btns.length;i++){
           var btn=btns[i];
           var textEl=btn.querySelector('[data-functional-selector^="question-choice-text-"]');
           if(!textEl) continue;
           var txt=textEl.textContent.trim();
+          LOG('  btn', i, 'text=', JSON.stringify(txt));
           if(answers.indexOf(txt)!==-1){
+            LOG('  -> click!', txt);
             btn.click();
             toast('自動回答','ok');
             break;
@@ -292,7 +317,7 @@
         }
       }
       scheduleAutoAnswer();
-    }, getAnswerDelayMs());
+    }, delay);
   }
 
   /* ---- Island 3: Auto Charge ---- */
@@ -310,36 +335,42 @@
 
   function longPress(el, ms){
     try{
+      LOG('longPress start on', el);
       el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,view:window}));
       el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,view:window,pointerType:'mouse',button:0}));
       setTimeout(function(){
         try{
           el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,view:window}));
           el.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,view:window,pointerType:'mouse',button:0}));
+          LOG('longPress end');
         }catch(_){}
       }, ms);
-    }catch(_){}
+    }catch(e){ LOG('longPress error:', e.message); }
   }
 
   function scanActionButtons(){
     if(!S.autoChargeOn) return;
     var btns=document.querySelectorAll('[data-functional-selector="action-button"]');
+    LOG('scanActionButtons: found', btns.length);
     for(var i=0;i<btns.length;i++){
       var el=btns[i];
       if(el.__xmiIOLCharged) continue;
       el.__xmiIOLCharged=true;
+      LOG('action-button detected -> longPress');
       longPress(el, 400);
     }
   }
 
   function startAutoCharge(){
     if(S.autoChargeObserver) return;
+    LOG('startAutoCharge');
     scanActionButtons();
     S.autoChargeObserver=new MutationObserver(function(){scanActionButtons();});
     S.autoChargeObserver.observe(document.body,{childList:true,subtree:true});
     S.autoChargeTimer=setInterval(scanActionButtons, 500);
   }
   function stopAutoCharge(){
+    LOG('stopAutoCharge');
     if(S.autoChargeObserver){S.autoChargeObserver.disconnect();S.autoChargeObserver=null;}
     if(S.autoChargeTimer){clearInterval(S.autoChargeTimer);S.autoChargeTimer=null;}
   }
@@ -347,6 +378,7 @@
   window.__xmiIOLRRUI=root;
   if(typeof window.xmiIOL.onCleanup==='function'){
     window.xmiIOL.onCleanup(function(){
+      LOG('cleanup');
       try{
         S.autoAnswerOn=false;
         if(S.autoAnswerTimer){clearTimeout(S.autoAnswerTimer);S.autoAnswerTimer=null;}
@@ -362,4 +394,5 @@
       S.on=false;
     });
   }
+  LOG('script end — installed');
 })();

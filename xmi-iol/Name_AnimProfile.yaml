@@ -15,14 +15,15 @@ profiles:
         15%      { transform: translateY(-20px) scale(1.1); filter: brightness(1.3) drop-shadow(0 0 15px #fff); }
         30%      { transform: translateY(0) scale(1); filter: brightness(1); }
       }
-      [data-functional-selector="nickname"] .xmi-char {
+      [class*="shadow-text__Container"] {
+        animation: xmiChillSway 6s ease-in-out infinite;
+      }
+      [data-functional-selector="nickname"] .xmi-char,
+      [data-xmi-name-part="shadow"] .xmi-char {
         display: inline-block;
         font-weight: 700;
         color: #a8dadc;
         text-shadow: 0 0 10px rgba(168, 218, 220, 0.4);
         animation: xmiChillBounce 2.5s cubic-bezier(0.25, 0.46, 0.45, 0.94) infinite;
         animation-delay: calc(var(--xmi-char-index) * 0.1s);
-      }
-      [data-functional-selector="nickname"] {
-        animation: xmiChillSway 6s ease-in-out infinite;
       }

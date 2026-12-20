@@ -210,7 +210,7 @@
   panel.style.cssText='font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text+';padding:0;';
 
   const aiState=window.__xmiIOLAutoState||(window.__xmiIOLAutoState={
-    auto:true,delayMin:0.2,delayMax:1.2,accuracy:100,
+    auto:true,aiEnabled:true,delayMin:0.2,delayMax:1.2,accuracy:100,
     lastQ:null,pending:false,failed:{},failCount:{},
     lastQuizIdx:null,lastMultiPicks:null,lastOpenEndedText:null,
     lastSliderTarget:null,lastSliderActual:null,lastJumbleTarget:null,
@@ -218,6 +218,7 @@
     lastErrorMsg:null,lastHttpStatus:null,reqCount:0,dedupeHits:0,lastReqKey:null,
     lastGameMode:null
   });
+  if(typeof aiState.aiEnabled!=='boolean')aiState.aiEnabled=true;
 
   var root=document.createElement('div');
   root.style.cssText='width:100%;box-sizing:border-box;font-size:12px;font-family:"Zen Kurenaido",system-ui,sans-serif;color:'+COL.text+';display:flex;flex-direction:column;gap:8px;padding:8px;';
@@ -284,11 +285,26 @@
     return {el:wrap,input:input,update:function(v){input.value=String(v);updateFill();}};
   }
 
+  // ===== 自動回答 + AI有効化 を同じアイランドに =====
   var isAuto=island();
   var rAuto=rowLabel('自動回答');
   var swAuto=glassSwitch(aiState.auto,function(v){aiState.auto=v;});
   rAuto.appendChild(swAuto);
   isAuto.appendChild(rAuto);
+
+  var rAi=rowLabel('AI有効化');
+  var swAi=glassSwitch(aiState.aiEnabled,function(v){
+    aiState.aiEnabled=v;
+    if(!v){
+      renderAns('AI無効','AI有効化が OFF のため、自動回答は AI を呼び出しません。');
+    }else{
+      renderAns('待機中','AI有効化が ON になりました。');
+    }
+  });
+  rAi.appendChild(swAi);
+  isAuto.appendChild(rAi);
+  // =====================================================
+
   root.appendChild(isAuto);
 
   var isDelay=island();
@@ -359,6 +375,7 @@
     var t=detect();var lines=[];
     aiState.lastGameMode=detectGameMode();
     lines.push('game_mode: '+aiState.lastGameMode);
+    lines.push('ai_enabled: '+(aiState.aiEnabled?'ON':'OFF'));
     try{
       if(t==='slider'){
         var m=getSliderMeta();var inp=getRangeInput();
@@ -401,6 +418,7 @@
     if(aiState.lastErrorMsg)mcpLines.push('lastError: '+aiState.lastErrorMsg);
     mcpLines.push('---');
     mcpLines.push('reqCount: '+aiState.reqCount+' / dedupe: '+aiState.dedupeHits);
+    mcpLines.push('AI有効化: '+(aiState.aiEnabled?'ON':'OFF'));
     mcpLines.push('Worker: '+(PROXY_KEY?'✓ '+WORKER_CHAT_URL:'✗ no PROXY_KEY'));
     mcpLines.push('エンドポイント: POST /chat (MCP自動付与)');
     mcpLines.push('レスポンスヘッダ: X-Model-Used / X-Key-Slot');
@@ -454,6 +472,12 @@
   }
 
   function askAI(q,choices,cb){
+    // ===== AI有効化ガード =====
+    if(!aiState.aiEnabled){
+      aiState.lastErrorMsg='AI有効化がOFFです';
+      cb(null);
+      return;
+    }
     if(!PROXY_KEY){
       aiState.lastErrorMsg='no PROXY_KEY (Worker Access_Key 未設定)';
       cb(null);
@@ -652,6 +676,7 @@
     var ansText=res.ansText||'';
     renderAns('回答取得 ['+res.type+']','AI回答: '+ansText);
     if(!aiState.auto)return;
+    if(!aiState.aiEnabled){aiToast('AI有効化がOFFのため回答をスキップ',false);return}
     var lo=Number(aiState.delayMin)||0,hi=Number(aiState.delayMax)||lo;
     if(hi<lo)hi=lo;
     var delay=lo+Math.random()*(hi-lo);
@@ -659,6 +684,7 @@
     var capturedKey=aiState.lastQ;
     setTimeout(function(){
       if(aiState.lastQ!==capturedKey)return;
+      if(!aiState.aiEnabled)return;
       var domType=detect();
       var gameMode=detectGameMode();
 
@@ -666,7 +692,6 @@
         var a=ansText.match(/ans([1-9]\d*)/i);
         if(a){
           var idx=Number(a[1])-1;
-          // ===== 3モード対応: question-choice-text-{idx} からボタンを逆引き =====
           var el=getChoiceButton(idx);
           if(el){
             aiState.lastQuizIdx=idx+1;
@@ -684,7 +709,6 @@
         var uniq=Array.from(new Set(hits));
         if(uniq.length){
           aiState.lastMultiPicks=uniq.slice();
-          // ===== 3モード対応: question-choice-text-{n-1} からボタンを逆引き =====
           uniq.forEach(function(n){var el=getChoiceButton(n-1);if(el)multiSelectOne(el)});
           setTimeout(function(){
             var b=$('[data-functional-selector="multi-select-submit-button"]');
@@ -754,6 +778,14 @@
     if(aiState.failed[key])return;
     aiState.lastQ=key;
     aiState.pending=true;
+
+    // ===== AI有効化OFF時はAI問い合わせを行わない =====
+    if(!aiState.aiEnabled){
+      aiState.pending=false;
+      renderAns('AI無効','AI有効化が OFF のため、AI問い合わせをスキップしました。');
+      return;
+    }
+
     renderAns('問い合わせ中','AI回答: (問い合わせ中...)');
     var q=$('[data-functional-selector="block-title"]');
     var qt=q?q.innerText.trim():'';
@@ -810,6 +842,7 @@
             var uiKey=detect()+'||'+normText(c.title)+'||'+wsState.lastQ1.choices.join('|');
             if(aiState.lastQ===uiKey)return;
             if(!wsState.ansCache[key]&&!wsState.ansPending[key]){
+              if(!aiState.aiEnabled)return; // WS先読みでもAI無効なら呼ばない
               wsState.ansPending[key]=1;
               var t=wsState.lastQ1;
               askAI(t.title,t.choices,function(res){

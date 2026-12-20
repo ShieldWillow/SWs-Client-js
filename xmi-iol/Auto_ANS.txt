@@ -33,10 +33,9 @@
     radius:      '4px'
   };
 
-  // tool calling 対応モデル（画像なし時はランダム）
   var TOOL_MODELS = ['openai/gpt-oss-20b','openai/gpt-oss-120b'];
-  // 画像あり時は vision 対応の qwen を優先
   var VISION_MODEL = 'qwen/qwen3.8-27b';
+  var WORKER_URL = 'https://xmiiol.shieldwillow.workers.dev';
 
   function detect(){
     if($('[data-functional-selector^="draggable-jumble-card-"]'))return'jumble';
@@ -273,15 +272,6 @@
     input.addEventListener('change',function(){updateFill();if(typeof onChange==='function')onChange(Number(input.value));});
     return {el:wrap,input:input,update:function(v){input.value=String(v);updateFill();}};
   }
-  function mkBtn(txt){
-    var b=document.createElement('button');b.textContent=txt;
-    b.style.cssText='flex:0 0 auto;min-height:28px;padding:5px 12px;border:1px solid '+COL.glassBorder+';border-radius:'+COL.radius+';background:'+COL.glassBg+';backdrop-filter:blur(2px) saturate(100%);-webkit-backdrop-filter:blur(2px) saturate(100%);color:'+COL.text+';font-family:"Zen Kurenaido",system-ui,sans-serif;font-weight:bold;font-size:12px;cursor:pointer;transition:background .2s,transform .1s;outline:none;';
-    b.addEventListener('mouseenter',function(){b.style.background=COL.glassBgHover});
-    b.addEventListener('mouseleave',function(){b.style.background=COL.glassBg});
-    b.addEventListener('mousedown',function(){b.style.transform='scale(0.97)'});
-    b.addEventListener('mouseup',function(){b.style.transform='scale(1)'});
-    return b;
-  }
 
   // アイランド: 自動回答
   var isAuto=island();
@@ -348,7 +338,7 @@
   isInfo.appendChild(infoPanel);
   root.appendChild(isInfo);
 
-  // アイランド: MCP/Exa確認用情報（最下部）
+  // アイランド: MCP/Exa確認用情報
   var isMcp=island();
   var mcpTitle=document.createElement('div');
   mcpTitle.textContent='MCP / Exa 確認用情報';
@@ -399,7 +389,7 @@
     mcpLines.push('Model: '+(aiState.lastModel||'(未選択)'));
     mcpLines.push('ツール呼び出し: '+(aiState.lastToolCalled?'✓ 成功':'— / 未実行'));
     mcpLines.push('検索状態: '+(aiState.lastSearchOk?'✓ 取得済み':'✗ 未取得/失敗'));
-    if(aiState.lastExaObjective)mcpLines.push('Exa objective: '+clipText(aiState.lastExaObjective,140));
+    if(aiState.lastExaObjective)mcpLines.push('objective→highlights.query: '+clipText(aiState.lastExaObjective,140));
     if(aiState.lastExaQuery)mcpLines.push('Exa query: '+clipText(aiState.lastExaQuery,180));
     if(aiState.lastExaContext)mcpLines.push('Exa context長: '+aiState.lastExaContext.length+' chars');
     if(aiState.lastResponseType)mcpLines.push('応答TYPE: '+aiState.lastResponseType);
@@ -407,8 +397,9 @@
     if(aiState.lastErrorMsg)mcpLines.push('lastError: '+aiState.lastErrorMsg);
     mcpLines.push('---');
     mcpLines.push('reqCount: '+aiState.reqCount+' / retry: '+aiState.retryCount+' / dedupe: '+aiState.dedupeHits);
-    mcpLines.push('Exa proxy: '+(hasExaProxy()?'✓ 利用可':'✗ なし(検索スキップ)'));
+    mcpLines.push('Exa proxy: '+(hasExaProxy()?'✓ Worker経由':'✗ なし(検索スキップ)'));
     mcpLines.push('MCP: exa_search (tool_choice=required, 1回目のみ)');
+    mcpLines.push('highlights: numSentences=3, highlightsPerUrl=2');
     mcpPanel.textContent=mcpLines.join('\n');
   }
 
@@ -473,11 +464,16 @@
     return clipText(parts.join(' / '),4000);
   }
 
-  // ==== Exa プロキシ検出 ====
+  // ==== Exa プロキシ検出（Worker 固定 URL + Access_Key） ====
+  function getWorkerCfg(){
+    var k=window.__xmiIOL_KEYS||{};
+    return { url: k.proxyUrl || WORKER_URL, key: k.proxyKey || '' };
+  }
   function hasExaProxy(){
     if(window.__xmiIOL_PROXY && typeof window.__xmiIOL_PROXY.exa==='function')return true;
     if(window.xmiIOL && typeof window.xmiIOL.proxyFetch==='function')return true;
-    return false;
+    var c=getWorkerCfg();
+    return !!(c.url && c.key);
   }
   function exaFetchProxy(payload){
     if(window.__xmiIOL_PROXY && typeof window.__xmiIOL_PROXY.exa==='function'){
@@ -490,7 +486,29 @@
         body:JSON.stringify(payload)
       }).then(function(r){return r.json()});
     }
-    return Promise.reject(new Error('no-exa-proxy'));
+    var c=getWorkerCfg();
+    if(!(c.url && c.key))return Promise.reject(new Error('no-exa-proxy'));
+
+    // Exa /search 公式パラメータのみで送る。
+    // objective は非対応なので contents.highlights.query として再利用する。
+    var highlights={ numSentences:3, highlightsPerUrl:2 };
+    if(payload.objective)highlights.query=payload.objective;
+
+    var body={
+      query:payload.query,
+      numResults:payload.numResults||5,
+      type:payload.type||'auto',
+      contents:{ highlights: highlights }
+    };
+
+    return fetch(c.url,{
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+c.key},
+      body:JSON.stringify(body)
+    }).then(function(r){
+      if(!r.ok)return r.text().then(function(t){throw new Error('worker-http-'+r.status+':'+t.slice(0,200))});
+      return r.json();
+    });
   }
 
   // ==== MCP 相当: Groq Function Calling で Exa を統合 ====
@@ -520,16 +538,16 @@
       query:query,
       objective:objective,
       type:'auto',
-      numResults:5,
-      contents:{highlights:{maxCharacters:2000}}
+      numResults:5
     }).then(function(data){
       var ctx=exaResultToText(data);
       aiState.lastExaContext=ctx;
       aiState.lastSearchOk=!!ctx;
       return ctx;
-    }).catch(function(){
+    }).catch(function(e){
       aiState.lastExaContext='';
       aiState.lastSearchOk=false;
+      aiState.lastErrorMsg='exa: '+String(e&&e.message||e);
       return '';
     });
   }
@@ -564,7 +582,7 @@
       '\n【最重要・必須事項】\n'+
       '回答の前に必ず exa_search ツールを呼び出してWeb検索を実行してください。検索は義務であり、検索なしでの回答は固く禁止します。\n'+
       '\n【exa_search の引数設計】\n'+
-      '- objective: この問題を解くために「何を明らかにしたいか」を1文で具体的に記述(例: "日本の歴史上、明治維新の主要な出来事と年号を正確に特定する")。\n'+
+      '- objective: この問題を解くために「何を明らかにしたいか」を1文で具体的に記述(例: "日本の歴史上、明治維新の主要な出来事と年号を正確に特定する")。これは検索結果から関連文を選ぶクエリとして使われる。\n'+
       '- query: 検索エンジンに渡す最適化クエリ。問題文のノイズ(「次のうち」「正しいものは」など)を除去し、核心的な用語・固有名詞・概念・年号を抽出。簡潔で具体的に。\n'+
       '\n【回答形式】\n'+
       '検索結果を踏まえ、以下の形式のみで最終回答を返してください。説明や他の文字は一切含めないこと:\n'+
@@ -630,34 +648,20 @@
     }
 
     function groqCall(messages,withTools){
-      var body={
-        model:model,
-        messages:messages,
-        max_tokens:1500,
-        temperature:0
-      };
-      if(withTools){
-        body.tools=[EXA_TOOL];
-        body.tool_choice='required';
-      }
+      var body={model:model,messages:messages,max_tokens:1500,temperature:0};
+      if(withTools){body.tools=[EXA_TOOL];body.tool_choice='required';}
       return fetch('https://api.groq.com/openai/v1/chat/completions',{
         method:'POST',
         headers:{Authorization:'Bearer '+K,'Content-Type':'application/json'},
         body:JSON.stringify(body)
       }).then(function(r){
-        if(r.status===429){
-          aiState.lastErrorMsg='429 rate limited';
-          return null;
-        }
+        if(r.status===429){aiState.lastErrorMsg='429 rate limited';return null;}
         return r.json();
       });
     }
 
     buildUserContent().then(function(userContent){
-      var messages=[
-        {role:'system',content:sysPrompt},
-        {role:'user',content:userContent}
-      ];
+      var messages=[{role:'system',content:sysPrompt},{role:'user',content:userContent}];
 
       groqCall(messages,true).then(function(d){
         if(!d){cb(null);return}
@@ -676,23 +680,16 @@
           aiState.lastExaQuery=query;
 
           executeExaSearch(objective,query).then(function(ctx){
-            // assistant メッセージを整形して push（content null / reasoning を除去）
             messages.push({
               role:'assistant',
               content:m.content||'',
               tool_calls:toolCalls.map(function(t){return {id:t.id,type:'function',function:{name:t.function.name,arguments:t.function.arguments}}})
             });
-            messages.push({
-              role:'tool',
-              tool_call_id:tc.id,
-              content:ctx||'(検索結果なし)'
-            });
-            // 2回目も tools を渡す（tool メッセージがあるのに tools が無いと 400 になる）
+            messages.push({role:'tool',tool_call_id:tc.id,content:ctx||'(検索結果なし)'});
             groqCall(messages,true).then(function(d2){
               if(!d2){cb(null);return}
               if(d2.error){aiState.lastErrorMsg=String(d2.error.message||d2.error);cb(null);return}
               var m2=(d2.choices&&d2.choices[0]&&d2.choices[0].message)||{};
-              // 2回目は tool_choice:auto で再ツール呼び出しを許容するが、無ければ内容を解析
               var res=parseAnswer(m2.content||'',m2.reasoning||'');
               if(res){
                 aiState.lastResponseType=res.type;
@@ -702,7 +699,6 @@
             }).catch(function(e){aiState.lastErrorMsg=String(e&&e.message||e);cb(null)});
           });
         }else{
-          // プロキシ無し or ツール呼び出し無し → 1回目の内容から直接解析（追加リクエストしない）
           if(!hasExaProxy())aiState.lastErrorMsg='exa-proxy unavailable (search skipped)';
           else if(toolCalls.length===0)aiState.lastErrorMsg='tool_call missing';
           var res=parseAnswer(m.content||'',m.reasoning||'');
@@ -726,9 +722,7 @@
         if(Math.abs(actual-v)<1e-9||tries>=4){
           aiState.lastSliderActual=isNaN(actual)?null:actual;
           done(isNaN(actual)?null:actual);
-        }else{
-          tries++;setTimeout(attempt,200);
-        }
+        }else{tries++;setTimeout(attempt,200);}
       },150);
     }
     attempt();
@@ -884,12 +878,10 @@
       console.warn('[Auto ANS] __xmiIOL_WS not available');
       return;
     }
-
     var handler = function(type, ws, data){
       if(type === 'open'){ wsState.connected = true; return; }
       if(type === 'close'){ wsState.connected = false; return; }
       if(type !== 'message') return;
-
       try{
         var arr = JSON.parse(data); if(!Array.isArray(arr)) arr=[arr];
         arr.forEach(function(m){
@@ -904,7 +896,6 @@
               choices:(c.choices||[]).map(function(x){return x.answer||x.text||''}).filter(function(x){return x!==''})
             };
             var key='ws||'+c.gameBlockIndex;
-            // 既にUI側のポーリングで取得済みの質問は先読みしない
             var uiKey=detect()+'||'+normText(c.title)+'||'+wsState.lastQ1.choices.join('|');
             if(aiState.lastQ===uiKey)return;
             if(!wsState.ansCache[key]&&!wsState.ansPending[key]){
@@ -919,7 +910,6 @@
         });
       }catch(_){}
     };
-
     hub.add(handler);
     window.__xmiIOLAutoWsHandler = handler;
   })();

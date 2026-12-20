@@ -1,7 +1,8 @@
-default: "チル 01"
+default: "chill01"
 
 profiles:
-  "RGB":
+  "rgb":
+    label: "RGB"
     split: true
     css: |
       @keyframes xmiRGBCycle {
@@ -27,7 +28,8 @@ profiles:
         text-shadow: 0 0 6px currentColor;
       }
 
-  "水墨画(パステル)":
+  "ink_pastel":
+    label: "水墨画(パステル)"
     split: true
     css: |
       @keyframes xmiInkWash {
@@ -69,7 +71,8 @@ profiles:
         filter: saturate(0.85);
       }
 
-  "水墨画(白黒)":
+  "ink_mono":
+    label: "水墨画(白黒)"
     split: true
     css: |
       @keyframes xmiInkMono {
@@ -111,7 +114,8 @@ profiles:
         filter: grayscale(1) contrast(1.05);
       }
 
-  "チル 01":
+  "chill01":
+    label: "チル 01"
     split: true
     css: |
       @keyframes xmiChillSway {

@@ -39,6 +39,10 @@
   var currentSplitOpts = {};
   var cachedAnimCfg = null;
 
+  // ===== 追加: 影同期設定 =====
+  var currentSyncShadow = false;      // 影を本体と同期するか
+  var shadowSyncStyleId = 'xmiIOLShadowSyncStyle';
+
   var CLICK_COUNT = 0;
   var pointerTracking = false;
   var pointerRaf = null;
@@ -281,6 +285,116 @@
     }
   }
 
+  // ===== 追加: 影同期用スタイル =====
+  function ensureShadowSyncStyle() {
+    var st = document.getElementById(shadowSyncStyleId);
+    if (!st) {
+      st = document.createElement('style');
+      st.id = shadowSyncStyleId;
+      document.head.appendChild(st);
+    }
+    return st;
+  }
+
+  // 影レイヤーを本体と「同じ構造・同じ位置・同じアニメーション」で重ねる。
+  // 影は通常「本体の下に少しずらして」描画されるが、ここでは本体と同じ座標に固定し、
+  // 本体の char 変数をコピーすることで、Split状態でも影がぴったり同期する。
+  function buildShadowSyncCss() {
+    if (!currentSyncShadow) return '';
+    return [
+      /* 影レイヤー自体は非表示にせず、本体と完全に同じ位置・同じ変数で動かす */
+      '[class*="shadow-text__Shadow"]{',
+      '  pointer-events:none !important;',
+      '}',
+      /* 影側の .xmi-char は本体側からコピーされた --xmi-char-* を使うので、
+         念のため transition / animation のタイミングを揃える */
+      '[class*="shadow-text__Shadow"] .xmi-char{',
+      '  vertical-align:baseline !important;',
+      '  line-height:inherit !important;',
+      '  letter-spacing:0 !important;',
+      '}',
+      /* 影レイヤーのテキストが本体とズレないよう、影側の transform を無効化して
+         本体側の transform のみで動かす（影は本体に追従する） */
+      '[class*="shadow-text__Shadow"] .xmi-char{',
+      '  animation:none !important;',
+      '  transform:translate(var(--xmi-shadow-dx, 0px), var(--xmi-shadow-dy, 0px)) !important;',
+      '}',
+      /* 影側のベース要素も本体と同じフォント・行高に */
+      '[class*="shadow-text__Shadow"]{',
+      '  font-family:inherit !important;',
+      '  line-height:inherit !important;',
+      '}'
+    ].join('\n');
+  }
+
+  function applyShadowSyncStyle() {
+    var st = ensureShadowSyncStyle();
+    st.textContent = buildShadowSyncCss();
+  }
+
+  // 本体レイヤーの .xmi-char から --xmi-char-* 変数を影レイヤーの対応 char にコピーする
+  function syncShadowLayer(root, parts) {
+    if (!currentSyncShadow) return;
+    if (!parts || !parts.shadow || !parts.text) return;
+
+    for (var s = 0; s < parts.shadow.length; s++) {
+      var shadowEl = parts.shadow[s];
+      // 対応する本体レイヤーを探す（同インデックス優先、なければ最初の text）
+      var textEl = parts.text[s] || parts.text[0];
+      if (!textEl) continue;
+
+      // 影レイヤーの文字列を本体と同一に
+      var textStr = normalizeText(textEl);
+      if (normalizeText(shadowEl) !== textStr) {
+        shadowEl.textContent = textStr;
+        shadowEl.removeAttribute(SPLIT_ATTR);
+      }
+      shadowEl.setAttribute(MARK_ATTR, '1');
+
+      // Split状態なら、影側も同じ分割構造にする
+      if (currentAnimSplit) {
+        if (shadowEl.getAttribute(SPLIT_ATTR) !== '1') {
+          splitChars(shadowEl, currentSplitOpts);
+        }
+        // 本体側の char 変数を影側の対応 char にコピー
+        var textChars = textEl.querySelectorAll('.xmi-char');
+        var shadowChars = shadowEl.querySelectorAll('.xmi-char');
+        var n = Math.min(textChars.length, shadowChars.length);
+        for (var i = 0; i < n; i++) {
+          copyCharVars(textChars[i], shadowChars[i]);
+        }
+      } else {
+        // Splitでない場合も、影側の char があれば変数をコピー
+        var tChars = textEl.querySelectorAll('.xmi-char');
+        var sChars = shadowEl.querySelectorAll('.xmi-char');
+        var m = Math.min(tChars.length, sChars.length);
+        for (var j = 0; j < m; j++) {
+          copyCharVars(tChars[j], sChars[j]);
+        }
+      }
+    }
+  }
+
+  // 本体 char → 影 char へ --xmi-char-* 変数をコピー
+  function copyCharVars(src, dst) {
+    if (!src || !dst) return;
+    var vars = [
+      '--xmi-char-dur', '--xmi-char-delay', '--xmi-char-amp',
+      '--xmi-char-hue', '--xmi-char-dir', '--xmi-char-glow',
+      '--xmi-char-rot', '--xmi-char-scale', '--xmi-char-index',
+      '--xmi-char-x', '--xmi-char-y', '--xmi-char-w', '--xmi-char-h',
+      '--xmi-char-gap', '--xmi-char-line',
+      '--xmi-char-dist', '--xmi-char-dx', '--xmi-char-dy'
+    ];
+    for (var i = 0; i < vars.length; i++) {
+      var v = src.style.getPropertyValue(vars[i]);
+      if (v) dst.style.setProperty(vars[i], v);
+    }
+    // 影側の transform は本体の transform をコピーせず、
+    // CSS側で translate(var(--xmi-shadow-dx/dy)) に固定するので、
+    // ここでは本体の transform をそのままコピーしない（二重移動を防ぐ）
+  }
+
   // ===== 修正点1: splitChars でベースライン・行高・letter-spacing を揃える =====
   function splitChars(el, opts) {
     if (!el) return;
@@ -292,8 +406,6 @@
     cleanupCharHandlers(el);
     while (el.firstChild) el.removeChild(el.firstChild);
 
-    // 親の文字間隔を子に二重適用させないため、分割コンテナ側で letter-spacing を保持し、
-    // 子 span ではリセットする（CSS側でも .xmi-char { letter-spacing: 0 } を保証）
     el.style.letterSpacing = el.style.letterSpacing || '';
     el.setAttribute('data-xmi-char-split', '1');
 
@@ -306,7 +418,6 @@
       span.setAttribute('data-xmi-char-index', String(i));
       span.setAttribute('data-xmi-char-rand', '1');
 
-      // ===== 修正点2: ベースライン揃え・行高継承・文字間隔リセットをインラインでも明示 =====
       span.style.display = 'inline-block';
       span.style.verticalAlign = 'baseline';
       span.style.lineHeight = 'inherit';
@@ -419,7 +530,6 @@
 
   // ===== 修正点3: レイアウト計測は本文レイヤー優先。影レイヤーとの二重計測を避ける =====
   function measureCharLayout(container) {
-    // container が shadow-text__Shadow の場合は計測をスキップ（本文レイヤー側で計測）
     var isShadowLayer = container && container.getAttribute && container.getAttribute('data-xmi-name-part') === 'shadow';
     if (isShadowLayer) return;
 
@@ -485,6 +595,14 @@
         c.el.style.setProperty('--xmi-char-dist', dist.toFixed(1) + 'px');
         c.el.style.setProperty('--xmi-char-dx', dx.toFixed(1) + 'px');
         c.el.style.setProperty('--xmi-char-dy', dy.toFixed(1) + 'px');
+      }
+      // 追加: ポインタ変数も影側へ同期
+      if (currentSyncShadow) {
+        var shadowChars = document.querySelectorAll('[data-xmi-name-part="shadow"] .xmi-char');
+        for (var s = 0; s < shadowChars.length; s++) {
+          var src = charRects[s] && charRects[s].el;
+          if (src) copyCharVars(src, shadowChars[s]);
+        }
       }
     });
   }
@@ -576,7 +694,7 @@
     } catch (e) {}
   }
 
-  // ===== PixiJS介入ユーティリティ（Avatar Visualから移植・オフセット除外） =====
+  // ===== PixiJS介入ユーティリティ =====
   function pixiWalk(node, fn) {
     if (!node) return null;
     try { if (fn(node)) return node; } catch (e) {}
@@ -756,7 +874,7 @@
   function syncShadowText() {
     var namesReady = !!DISPLAY_NAME;
     var needSplit = currentAnimSplit;
-    if (!namesReady && !needSplit) return;
+    if (!namesReady && !needSplit && !currentSyncShadow) return;
 
     var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
     for (var i = 0; i < nickEls.length; i++) {
@@ -770,9 +888,12 @@
           for (var c = 0; c < parts.text.length; c++) applyNameToEl(parts.text[c]);
         }
         if (needSplit) {
-          // ===== 修正点4: 影レイヤーと本文レイヤーの両方を同じオプションで分割 =====
           for (var d = 0; d < parts.shadow.length; d++) splitChars(parts.shadow[d], currentSplitOpts);
           for (var e = 0; e < parts.text.length; e++) splitChars(parts.text[e], currentSplitOpts);
+        }
+        // ===== 追加: 影同期を常に実行 =====
+        if (currentSyncShadow) {
+          syncShadowLayer(root, parts);
         }
       } else {
         if (namesReady) applyNameToEl(nick);
@@ -892,7 +1013,6 @@
     return lines.join('\n');
   }
 
-  // ===== 修正点5: 影と本文のズレを防ぐため、ベースライン補正CSSを常に注入 =====
   function normalizeAnimCss(css) {
     if (!css) return '';
     var normalized = css
@@ -901,7 +1021,6 @@
       .replace(/\[data-xmi-name-part="text"\]\s+\.xmi-char/g, '.xmi-char')
       .replace(/\[data-xmi-name-part="hidden"\]\s+\.xmi-char/g, '.xmi-char');
 
-    // 文字分割時のベースラインずれ・行高ずれ・letter-spacing二重適用を防ぐ補正
     normalized += '\n' + [
       '.xmi-char{',
       '  display:inline-block !important;',
@@ -936,6 +1055,10 @@
     currentAnimSplit = willSplit;
     currentSplitOpts = opts;
 
+    // ===== 追加: 影同期設定を反映 =====
+    currentSyncShadow = !!opts.syncShadow;
+    applyShadowSyncStyle();
+
     var st = ensureAnimStyle();
     st.textContent = buildVarsCss(currentAnimVars) + '\n' + currentAnimCss;
 
@@ -951,7 +1074,6 @@
         var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
         for (var i = 0; i < nickEls.length; i++) {
           var root = findShadowRoot(nickEls[i]) || nickEls[i];
-          // measureCharLayout 内で影レイヤーはスキップされる
           measureCharLayout(root);
         }
       }
@@ -972,6 +1094,9 @@
     currentPixiScale = null;
     currentAnimSplit = false;
     currentSplitOpts = {};
+    // ===== 追加: 影同期もクリア =====
+    currentSyncShadow = false;
+    applyShadowSyncStyle();
     stopPointerTracking();
     stopExternalData();
     stopTextSequence();
@@ -1079,6 +1204,8 @@
       var pixiTint = (cfg.pixiTint !== undefined) ? cfg.pixiTint : null;
       var label = key;
       var fontFamily = cfg.font ? String(cfg.font) : null;
+      // ===== 追加: 影同期は cfg / entry の syncShadow で制御 =====
+      var syncShadow = (cfg.syncShadow === true || cfg.syncShadow === 'true');
 
       var entry = null;
       if (cfg.profiles && typeof cfg.profiles === 'object') {
@@ -1093,6 +1220,8 @@
             if (entry.split === true || entry.split === 'true') split = true;
             if (entry.pixiTint !== undefined) pixiTint = entry.pixiTint;
             if (entry.font) fontFamily = String(entry.font);
+            if (entry.syncShadow === true || entry.syncShadow === 'true') syncShadow = true;
+            if (entry.syncShadow === false || entry.syncShadow === 'false') syncShadow = false;
           }
         }
       } else if (cfg.css) {
@@ -1126,11 +1255,12 @@
         charImages: (entry && entry.charImages) || cfg.charImages || null,
         charTitles: (entry && entry.charTitles) || cfg.charTitles || null,
         charLinks: (entry && entry.charLinks) || cfg.charLinks || null,
-        charClick: !!(entry && entry.charClick) || !!cfg.charClick
+        charClick: !!(entry && entry.charClick) || !!cfg.charClick,
+        syncShadow: syncShadow
       };
 
       applyAnimCss(css, key, label, vars, pixiTint, split, opts);
-      return { applied: true, name: key, label: label, split: split, font: fontFamily };
+      return { applied: true, name: key, label: label, split: split, font: fontFamily, syncShadow: syncShadow };
     }).catch(function (err) {
       console.warn('[NameOverride] anim profile load failed:', err);
       return { applied: false, error: String(err && err.message ? err.message : err) };
@@ -1276,6 +1406,13 @@
     s.style.cssText = 'font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;flex:0 0 auto;';
     return s;
   }
+  function makeCheckbox(checked) {
+    var c = document.createElement('input');
+    c.type = 'checkbox';
+    c.checked = !!checked;
+    c.style.cssText = 'width:16px;height:16px;flex:0 0 auto;cursor:pointer;';
+    return c;
+  }
 
   var islandNames = makeIsland();
   var rowDisp = makeRow();
@@ -1293,6 +1430,12 @@
   islandAnim.appendChild(rowAnim);
   var animStatus = makeStatus('未読込');
   islandAnim.appendChild(animStatus);
+  // ===== 追加: 影同期チェックボックス =====
+  var rowSyncShadow = makeRow();
+  rowSyncShadow.appendChild(makeLabel('影を本体と同期'));
+  var cbSyncShadow = makeCheckbox(false);
+  rowSyncShadow.appendChild(cbSyncShadow);
+  islandAnim.appendChild(rowSyncShadow);
   panel.appendChild(islandAnim);
 
   var islandControl = makeIsland();
@@ -1333,6 +1476,7 @@
       'Observer: ' + (observerActive ? '作動中' : '停止中') + '\n' +
       '装飾: ' + (currentAnimProfileLabel || currentAnimProfileName || 'なし') + (currentAnimCss ? '（適用中）' : '') + '\n' +
       '分割: ' + (currentAnimSplit ? '有効' : '無効') + '\n' +
+      '影同期: ' + (currentSyncShadow ? '有効' : '無効') + '\n' +
       '実行間隔: ' + UPDATE_INTERVAL_MS + 'ms';
   }
   updateInfo();
@@ -1377,6 +1521,9 @@
     if (!d) { statusEl.textContent = '表示名を入力してください'; return; }
     DISPLAY_NAME = d;
     saveDisplayName();
+    // 影同期チェックボックスを常に反映
+    currentSyncShadow = cbSyncShadow.checked;
+    applyShadowSyncStyle();
     if (!observerActive) startObserver();
     withApplyGuard(function () { syncShadowText(); });
     if (!isInitialized) startSync();
@@ -1384,10 +1531,19 @@
     saveAnimName(sel || null);
     if (sel) {
       applyAnimProfile(sel).then(function (r) {
-        if (r && r.applied) animStatus.textContent = '適用中: ' + (r.label || r.name);
+        if (r && r.applied) {
+          // プロファイル適用後もチェックボックス状態を優先
+          currentSyncShadow = cbSyncShadow.checked;
+          applyShadowSyncStyle();
+          withApplyGuard(function () { syncShadowText(); });
+          animStatus.textContent = '適用中: ' + (r.label || r.name);
+        }
       });
     } else {
       clearAnimCss();
+      currentSyncShadow = cbSyncShadow.checked;
+      applyShadowSyncStyle();
+      withApplyGuard(function () { syncShadowText(); });
     }
     statusEl.textContent = '実行中（Observer作動）';
     updateInfo();
@@ -1397,6 +1553,9 @@
     stopObserver();
     stopSync();
     clearAnimCss();
+    currentSyncShadow = false;
+    cbSyncShadow.checked = false;
+    applyShadowSyncStyle();
     withApplyGuard(function () { revertAll(); });
     saveAnimName(null);
     animSelect.value = '';
@@ -1410,6 +1569,9 @@
     saveAnimName(sel || null);
     if (!sel) {
       clearAnimCss();
+      currentSyncShadow = cbSyncShadow.checked;
+      applyShadowSyncStyle();
+      withApplyGuard(function () { syncShadowText(); });
       animStatus.textContent = 'なし';
       updateInfo();
       return;
@@ -1418,6 +1580,9 @@
     if (!isInitialized) startSync();
     applyAnimProfile(sel).then(function (r) {
       if (r && r.applied) {
+        currentSyncShadow = cbSyncShadow.checked;
+        applyShadowSyncStyle();
+        withApplyGuard(function () { syncShadowText(); });
         animStatus.textContent = '適用中: ' + (r.label || r.name);
         statusEl.textContent = '実行中（Observer作動）';
       } else if (r && r.error) {
@@ -1425,6 +1590,14 @@
       }
       updateInfo();
     });
+  });
+
+  // ===== 追加: チェックボックス変更時に即時反映 =====
+  cbSyncShadow.addEventListener('change', function () {
+    currentSyncShadow = cbSyncShadow.checked;
+    applyShadowSyncStyle();
+    withApplyGuard(function () { syncShadowText(); });
+    updateInfo();
   });
 
   function init() {
@@ -1443,11 +1616,24 @@
         }
         if (exists) {
           animSelect.value = targetAnim;
+          // プロファイル側の syncShadow をチェックボックスに反映
+          var entry = cfg.profiles && cfg.profiles[targetAnim];
+          var syncFlag = (cfg.syncShadow === true || cfg.syncShadow === 'true');
+          if (entry && typeof entry === 'object') {
+            if (entry.syncShadow === true || entry.syncShadow === 'true') syncFlag = true;
+            if (entry.syncShadow === false || entry.syncShadow === 'false') syncFlag = false;
+          }
+          cbSyncShadow.checked = syncFlag;
+          currentSyncShadow = syncFlag;
+          applyShadowSyncStyle();
           if (!observerActive) startObserver();
           if (!isInitialized) startSync();
           withApplyGuard(function () { syncShadowText(); });
           applyAnimProfile(targetAnim).then(function (r) {
             if (r && r.applied) {
+              currentSyncShadow = cbSyncShadow.checked;
+              applyShadowSyncStyle();
+              withApplyGuard(function () { syncShadowText(); });
               animStatus.textContent = (savedAnim ? '復元: ' : '既定: ') + (r.label || r.name);
               statusEl.textContent = '実行中（Observer作動）';
             }
@@ -1524,7 +1710,8 @@
         animProfile: currentAnimProfileName,
         animProfileLabel: currentAnimProfileLabel,
         split: currentAnimSplit,
-        pixiScale: currentPixiScale
+        pixiScale: currentPixiScale,
+        syncShadow: currentSyncShadow
       };
     },
     setDisplay: function (d) {
@@ -1534,6 +1721,14 @@
         inputDisp.value = DISPLAY_NAME;
         updateInfo();
       }
+    },
+    // ===== 追加: API から影同期を切り替え =====
+    setSyncShadow: function (v) {
+      currentSyncShadow = !!v;
+      cbSyncShadow.checked = currentSyncShadow;
+      applyShadowSyncStyle();
+      withApplyGuard(function () { syncShadowText(); });
+      updateInfo();
     },
     getOriginal: function () { return ORIGINAL_NAME; },
     panel: panel,

@@ -1,52 +1,49 @@
-  "elegant_grace":
-    label: "気品ある優雅さ"
+default: "elegant_float_mincho"
+
+profiles:
+  "elegant_float_mincho":
+    label: "気品ある浮遊(明朝)"
     split: true
     font: "Shippori Mincho B1"
     vars:
-      ink_dark: "#2c3e50"   # 深い藍墨色
-      silver_glow: "#8da9b8" # 淡い銀青色
-      soft_light: "#aebfd6"  # 柔らかな光
+      ink_deep: "#1a2530"     # 深い墨色
+      silver_soft: "#9db4c0"  # 柔らかな銀青
     css: |
       /* 
-       * 1. キーフレーム: 色と光の変化のみで呼吸させる
-       * transform を使わないため、影レイヤーとの位置ズレは原理的に発生しません。
-       */
-      @keyframes xmiElegantBreath {
-        0%, 100% {
-          color: var(--xmi-name-ink-dark);
-          text-shadow: 0 0 2px rgba(141, 169, 184, 0.1);
-          opacity: 0.95;
-        }
-        50% {
-          color: var(--xmi-name-silver-glow);
-          /* 中央付近で最も明るく、周囲に柔らかいグローを出す */
-          text-shadow: 
-            0 0 4px var(--xmi-name-soft-light),
-            0 0 8px rgba(174, 191, 214, 0.3);
-          opacity: 1;
-        }
-      }
-
-      /* 
-       * 2. キーフレーム: 極小の浮遊感 (オプション)
-       * ink_pastel のように、サブピクセル単位の微小な移動だけなら
-       * 影レイヤーも追従するため、ズレはほぼ知覚されません。
-       * もし完全に静止させたい場合はこのブロックを削除してください。
+       * キーフレーム定義
+       * 1. 極小の上下浮遊 (Breath)
+       *    -0.8px ~ +0.8px の間で、ゆっくりと往復します。
+       *    この程度の変位なら、影レイヤーとのズレは知覚されません。
        */
       @keyframes xmiElegantFloat {
         0%, 100% {
           transform: translateY(0px);
         }
         50% {
-          /* 0.5px 程度の微動。影との差が出にくい値 */
-          transform: translateY(-0.5px);
+          transform: translateY(-0.8px);
         }
       }
 
       /* 
-       * 3. .xmi-char への適用
-       * セクタ指定なし。ルールファイルの正規化機能により、
-       * メイン/影の両方に均等に適用されます。
+       * 2. 光沢の変化 (Glow Shift)
+       *    色が濃淡を持ち、text-shadow で奥行きを出すことで
+       *    「浮いている」感覚を増幅させます。
+       */
+      @keyframes xmiElegantGlow {
+        0%, 100% {
+          color: var(--xmi-name-ink-deep);
+          text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+        }
+        50% {
+          color: var(--xmi-name-silver-soft);
+          text-shadow: 0 2px 4px rgba(157, 180, 192, 0.3);
+        }
+      }
+
+      /* 
+       * .xmi-char への適用
+       * セクタ指定なし。ルールファイルの正規化により、
+       * メイン・影ともに同じ動きが適用され、完全に同期します。
        */
       .xmi-char {
         display: inline-block;
@@ -54,31 +51,27 @@
         font-weight: 400;
         letter-spacing: 0.1em;
         
-        /* 初期状態 */
-        color: var(--xmi-name-ink-dark);
-        
         /* アニメーション設定 */
         animation:
-          xmiElegantBreath 6s ease-in-out infinite,
-          xmiElegantFloat 8s ease-in-out infinite;
+          xmiElegantFloat 6s ease-in-out infinite,
+          xmiElegantGlow 8s ease-in-out infinite;
           
         /* 波打つための遅延 (インデックス利用) */
         animation-delay:
-          calc(var(--xmi-char-index, 0) * -0.4s),
-          calc(var(--xmi-char-index, 0) * -0.5s);
+          calc(var(--xmi-char-index, 0) * -0.3s),
+          calc(var(--xmi-char-index, 0) * -0.4s);
           
         /* パフォーマンス最適化 */
-        will-change: color, text-shadow, transform;
+        will-change: transform, color, text-shadow;
         backface-visibility: hidden;
       }
 
       /* 
-       * 4. ホバー時のインタラクション
-       * マウスを乗せた瞬間だけ、少し強調して反応させる
+       * ホバー時のインタラクション
+       * マウスを乗せた瞬間だけ、少し高く持ち上げて反応させる
        */
       .xmi-char:hover {
-        color: var(--xmi-name-soft-light);
-        text-shadow: 0 0 6px var(--xmi-name-soft-light);
-        transform: translateY(-1px) scale(1.02);
-        transition: all 0.3s ease;
+        transform: translateY(-2px) scale(1.02);
+        transition: transform 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+        z-index: 10;
       }

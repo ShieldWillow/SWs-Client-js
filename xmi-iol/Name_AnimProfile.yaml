@@ -1,105 +1,116 @@
 profiles:
-  "ink_dynamic":
-    label: "水墨画(動的・活気)"
-    split: true
+  "ink_flow_blue":
+    label: "水墨画(青墨・全体流動)"
+    split: false # ★重要: 分割しないことで影と文字を一体化
     font: "Yuji Syuku"
     css: |
       /* 
-       * 1. 筆圧と角度の変化を表すメインアニメーション
-       * skewX で払い、scaleY で押し付け、rotate で揺らす
-       * ランダム変数 --xmi-char-amp, --xmi-char-dir を利用して個性的な動きに
+       * 全体を覆う大きなグラデーションを左右にスライドさせるアニメーション
+       * 「白(紙) -> 青みのある淡墨 -> 濃い青墨 -> 黒」の循環
        */
-      @keyframes xmiBrushDynamic {
-        0%, 100% {
-          transform: 
-            translateY(0px) 
-            rotate(calc(var(--xmi-char-rot, 0deg) * 0.5)) 
-            skewX(0deg) 
-            scaleY(1);
-          opacity: 0.95;
-        }
-        25% {
-          /* 書き始め：勢いよく上昇し、少し傾く */
-          transform: 
-            translateY(calc(var(--xmi-char-amp, 1) * -1.5px)) 
-            rotate(calc(var(--xmi-char-rot, 0deg) * 1.2)) 
-            skewX(calc(var(--xmi-char-dir, 1) * 2deg)) 
-            scaleY(calc(1 + var(--xmi-char-scale, 1) * 0.05));
-          opacity: 1;
+      @keyframes xmiInkFlowGlobal {
+        0% {
+          background-position: 0% 50%;
         }
         50% {
-          /* 折り返し：下がりながら反対方向へ引き、厚くなる */
-          transform: 
-            translateY(calc(var(--xmi-char-amp, 1) * 1px)) 
-            rotate(calc(var(--xmi-char-rot, 0deg) * -0.8)) 
-            skewX(calc(var(--xmi-char-dir, 1) * -3deg)) 
-            scaleY(calc(1 - var(--xmi-char-scale, 1) * 0.04));
-          opacity: 0.9;
+          background-position: 100% 50%;
         }
-        75% {
-          /* 収束前の余韻：軽く浮き上がり、バランスを整える */
-          transform: 
-            translateY(calc(var(--xmi-char-amp, 1) * -0.5px)) 
-            rotate(calc(var(--xmi-char-rot, 0deg) * 0.3)) 
-            skewX(calc(var(--xmi-char-dir, 1) * 1deg)) 
-            scaleY(1.01);
-          opacity: 0.98;
+        100% {
+          background-position: 0% 50%;
         }
       }
 
       /* 
-       * 2. 墨の湿度とコントラストの変動 (Filter/Shadow)
-       * 背景を使わず、光と影の強弱だけで「湿った墨」から「乾いた墨」への遷移を表現
+       * 筆圧の変化を表すスケール・歪みアニメーション
+       * これは文字単位ではなく、ニックネーム全体に対して適用されるため、
+       * 影も含めて「一つのもの」として揺らぎます。
        */
-      @keyframes xmiInkTextureDynamic {
+      @keyframes xmiBrushPressureGlobal {
         0%, 100% {
-          filter: contrast(1.1) brightness(0.95) blur(0px);
-          text-shadow: 
-            0 0 1px rgba(0,0,0,0.8),
-            0 1px 2px rgba(0,0,0,0.4);
+          transform: scaleY(1) skewX(0deg);
+          filter: contrast(1.1) brightness(0.95);
+        }
+        25% {
+          /* 押し付け: 太くなる */
+          transform: scaleY(1.05) skewX(1deg);
+          filter: contrast(1.3) brightness(1.05);
         }
         50% {
-          /* 中心部がくっきりとし、周囲がわずかに滲む瞬間を作る */
-          filter: contrast(1.35) brightness(1.05) blur(0.3px);
-          text-shadow: 
-            0 0 0.5px rgba(0,0,0,1),
-            0 2px 4px rgba(0,0,0,0.6),
-            inset 0 0 1px rgba(255,255,255,0.1);
+          /* 引き抜き: 細くなる・傾く */
+          transform: scaleY(0.95) skewX(-2deg);
+          filter: contrast(1.0) brightness(0.9);
+        }
+        75% {
+          /* 収束: バランス回復 */
+          transform: scaleY(1.02) skewX(0.5deg);
+          filter: contrast(1.2) brightness(1.0);
         }
       }
 
-      .xmi-char {
+      /* 
+       * ニックネーム要素そのものへの適用
+       * [data-functional-selector="nickname"] は shadow-text の親容器などを指すため、
+       * ここに background-clip: text を適用すれば、内部の text/shadow 層すべてに波及します。
+       */
+      [data-functional-selector="nickname"] {
         display: inline-block;
+        position: relative;
+        
+        /* フォント指定 (rules上 !important で強制されるため、ここでは念のため) */
         font-family: "Yuji Syuku", serif;
-        font-weight: 400; /* Yuji Syuku は Regular のみなので、太さは transform で誤魔化す */
+        font-weight: 400;
+        
+        /* ★核心: テキスト自体を透明にし、背景画像で塗りつぶす */
+        color: transparent;
+        -webkit-text-fill-color: transparent;
         
         /* 
-         * 纯色に近い黒を使い、Filter で質感をコントロールする方が安定。
-         * 背景グラデーションは使わないことで「断絶感」を完全に排除。
+         * 青みを帯びた墨色のグラデーション
+         * #ffffff (白/紙) から始まり、
+         * #cbd5e1 (薄い青灰), 
+         * #64748b (中程度の青墨), 
+         * #1e293b (濃い青墨), 
+         * #0f172a (ほぼ黒) へと続く
          */
-        color: #050505; 
+        background-image: linear-gradient(
+          90deg,
+          #ffffff 0%,
+          #e2e8f0 15%,
+          #94a3b8 30%,
+          #475569 45%,
+          #1e293b 60%,
+          #0f172a 75%,
+          #1e293b 85%,
+          #475569 95%,
+          #ffffff 100%
+        );
         
-        /* アニメーションの適用 */
+        /* サイズを大きくして、position移動で模様が流れるように見せる */
+        background-size: 300% 100%;
+        background-repeat: no-repeat;
+        background-clip: text;
+        -webkit-background-clip: text;
+        
+        /* アニメーション適用 */
         animation:
-          xmiBrushDynamic var(--xmi-char-dur, 3s) cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite,
-          xmiInkTextureDynamic calc(var(--xmi-char-dur, 3s) * 1.2) ease-in-out infinite;
-
-        /* 
-         * 波打つような連動効果
-         * index が大きくなるほど遅延が増え、左→右へ情報が伝わる感覚を出す
-         * さらにランダム遅延を加えて不規則性を高める
-         */
-        animation-delay:
-          calc(var(--xmi-char-index, 0) * -0.15s + var(--xmi-char-delay, 0s)),
-          calc(var(--xmi-char-index, 0) * -0.18s + var(--xmi-char-delay, 0s));
-
-        transform-origin: center bottom; /* 筆を持つ基点を下にする */
-        
-        /* ホバー時のインタラクション（オプション） */
-        transition: color 0.3s ease;
+          xmiInkFlowGlobal 6s ease-in-out infinite,
+          xmiBrushPressureGlobal 4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+          
+        /* パフォーマンス向上のためのヒント */
+        will-change: background-position, transform, filter;
       }
-
-      .xmi-char:hover {
-        color: #1a1a1a;
-        filter: brightness(1.2);
+      
+      /* 
+       * shadow-text の各層（text, shadow, hidden）に対しても
+       * 同じスタイルを継承させるための明示的な記述
+       * rules上、[data-xmi-name-part] 等は .xmi-char に正規化されますが、
+       * split:false の場合は直接セレクタを使う必要があります。
+       */
+      [data-xmi-name-part="text"],
+      [data-xmi-name-part="shadow"] {
+        color: inherit;
+        -webkit-text-fill-color: inherit;
+        background: inherit;
+        background-clip: inherit;
+        -webkit-background-clip: inherit;
       }

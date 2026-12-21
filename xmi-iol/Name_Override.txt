@@ -15,11 +15,15 @@
   var ANIM_KEY = '__xmiIOLNameOverrideAnim';
   var MARK_ATTR = 'data-xmi-name-override';
   var SPLIT_ATTR = 'data-xmi-char-split';
-  var CHAR_STATE_ATTR = 'data-xmi-char-state';
   var ANIM_STYLE_ID = 'xmiIOLNameAnimStyle';
-  var FONT_STYLE_ID = 'xmiIOLFontForceStyle';
-  var POINTER_VAR_STYLE_ID = 'xmiIOLPointerVars';
   var ANIM_PROFILE_URL = 'https://shieldwillow.github.io/SWs-Client-js/xmi-iol/Name_AnimProfile.yaml';
+
+  // ---- フォント権限（最強段位）用の定数 ----
+  var FONT_LAYER_NAME = 'xmiIOLNameFontTop';   // 先頭宣言のレイヤー: important は早いレイヤーが勝つ
+  var FONT_LAYER_DECL_ID = 'xmiIOLNameFontLayerDecl';
+  var FONT_AUTH_STYLE_ID = 'xmiIOLNameFontAuthorityStyle';
+  var PANEL_ATTR = 'data-xmi-name-panel';
+  var PANEL_FONT_STACK = '"Zen Kurenaido",system-ui,sans-serif';
 
   var intervalId = null;
   var isInitialized = false;
@@ -34,44 +38,16 @@
   var currentAnimProfileLabel = '';
   var currentAnimVars = {};
   var currentPixiTint = null;
-  var currentPixiScale = null;
   var currentAnimSplit = false;
-  var currentSplitOpts = {};
   var cachedAnimCfg = null;
+  var currentFontFamily = '';
+  var currentFontStack = '';
 
-  // ===== 追加: 影同期設定 =====
-  var currentSyncShadow = false;      // 影を本体と同期するか
-  var shadowSyncStyleId = 'xmiIOLShadowSyncStyle';
-
-  var CLICK_COUNT = 0;
-  var pointerTracking = false;
-  var pointerRaf = null;
-  var pointerPos = { x: 0, y: 0 };
-  var charRects = [];
-  var charAnimHandlers = [];
-  var textSequenceTimer = null;
-  var externalDataTimer = null;
-  var audioAnalyser = null;
-
-  // ===== フォント強化 =====
+  // ---- フォント ----
   function ensureGoogleFont(family) {
     if (!family) return;
     var cleanName = String(family).trim().replace(/^["']|["']$/g, '');
     if (!cleanName) return;
-
-    if (!document.getElementById('xmiIOLFontPreconnect')) {
-      var pc1 = document.createElement('link');
-      pc1.id = 'xmiIOLFontPreconnect';
-      pc1.rel = 'preconnect';
-      pc1.href = 'https://fonts.googleapis.com';
-      document.head.appendChild(pc1);
-      var pc2 = document.createElement('link');
-      pc2.rel = 'preconnect';
-      pc2.href = 'https://fonts.gstatic.com';
-      pc2.crossOrigin = 'anonymous';
-      document.head.appendChild(pc2);
-    }
-
     var id = 'xmiIOLFont_' + cleanName.replace(/[^a-zA-Z0-9]/g, '_');
     if (!document.getElementById(id)) {
       var link = document.createElement('link');
@@ -81,8 +57,12 @@
         cleanName.replace(/\s+/g, '+') + '&display=swap';
       document.head.appendChild(link);
     }
-
-    setForcedFont(cleanName);
+    // 先読み（ベストエフォート）
+    try {
+      if (document.fonts && document.fonts.load) {
+        document.fonts.load('16px "' + cleanName.replace(/["\\]/g, '') + '"');
+      }
+    } catch (e) {}
   }
 
   function ensureDefaultFont() {
@@ -90,45 +70,102 @@
   }
   ensureDefaultFont();
 
-  function ensureFontForceStyle() {
-    var st = document.getElementById(FONT_STYLE_ID);
+  // レイヤー名を head 先頭で宣言（important は先宣言レイヤーが最優先）
+  function ensureFontLayerDecl() {
+    if (document.getElementById(FONT_LAYER_DECL_ID)) return;
+    var st = document.createElement('style');
+    st.id = FONT_LAYER_DECL_ID;
+    st.textContent = '@layer ' + FONT_LAYER_NAME + ';';
+    var head = document.head || document.documentElement;
+    head.insertBefore(st, head.firstChild);
+  }
+  ensureFontLayerDecl();
+
+  // 権限スタイルは head 末尾に維持（同一条件のタイブレークは出現順で勝つ）
+  function ensureFontAuthStyle() {
+    var head = document.head || document.documentElement;
+    var st = document.getElementById(FONT_AUTH_STYLE_ID);
     if (!st) {
       st = document.createElement('style');
-      st.id = FONT_STYLE_ID;
-      document.head.insertBefore(st, document.head.firstChild);
+      st.id = FONT_AUTH_STYLE_ID;
+      head.appendChild(st);
+      return st;
     }
+    if (st.parentNode !== head || head.lastElementChild !== st) head.appendChild(st);
     return st;
   }
 
-  function buildFontForceCss(family) {
-    if (!family) return '';
-    var f = String(family).trim().replace(/^["']|["']$/g, '');
-    if (!f) return '';
-    var sel = [
-      '[data-functional-selector="nickname"]',
-      '[data-functional-selector="nickname"] *',
-      '[class*="shadow-text__HiddenText"]',
-      '[class*="shadow-text__Shadow"]',
-      '[class*="shadow-text__Text"]',
-      '.xmi-char',
-      '.xmi-char *'
-    ].join(',');
-    return sel + '{font-family:"' + f + '",system-ui,sans-serif !important;}';
-  }
-
-  function setForcedFont(family) {
-    var st = ensureFontForceStyle();
-    st.textContent = buildFontForceCss(family);
-  }
-
-  function reinforceFontAfterLoad(family) {
-    if (!family) return;
-    if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(function () {
-        setForcedFont(family);
-        withApplyGuard(function () { syncShadowText(); });
-      });
+  function buildFontAuthCss() {
+    var parts = [];
+    var panelSel = '[' + PANEL_ATTR + '="1"]';
+    var panelDecl = 'font-family:' + PANEL_FONT_STACK + ' !important;';
+    // パネル保護（レイヤー内 important + レイヤー外 important の二段）
+    parts.push('@layer ' + FONT_LAYER_NAME + '{' + panelSel + ',' + panelSel + ' *{' + panelDecl + '}}');
+    parts.push('html body ' + panelSel + ',html body ' + panelSel + ' *{' + panelDecl + '}');
+    if (currentFontStack) {
+      var markSel = '[' + MARK_ATTR + '="1"]';
+      var decl = 'font-family:' + currentFontStack + ' !important;';
+      parts.push('@layer ' + FONT_LAYER_NAME + '{' + markSel + ',' + markSel + ' *{' + decl + '}}');
+      var hi = markSel + markSel + markSel; // specificity 引き上げ（属性3連）
+      parts.push('html body ' + hi + ',html body ' + hi + ' *{' + decl + '}');
     }
+    return parts.join('\n');
+  }
+
+  // インライン !important（作者オリジン最強）。原値は一度だけ保存して復元可能に。
+  function setImportantFont(el, stack) {
+    if (!el || !el.style || !stack) return;
+    var cur = el.style.getPropertyValue('font-family');
+    var pri = el.style.getPropertyPriority('font-family');
+    if (pri === 'important' && cur.replace(/\s+/g, '') === stack.replace(/\s+/g, '')) return; // 冪等
+    if (el.__xmiOrigFont === undefined) el.__xmiOrigFont = { v: cur, p: pri };
+    el.style.setProperty('font-family', stack, 'important');
+  }
+
+  function releaseFontInline(el) {
+    if (!el || !el.style || el.__xmiOrigFont === undefined) return;
+    var o = el.__xmiOrigFont;
+    el.style.removeProperty('font-family');
+    if (o.v) el.style.setProperty('font-family', o.v, o.p || '');
+    delete el.__xmiOrigFont;
+  }
+
+  function releaseNameFonts() {
+    var els = document.querySelectorAll('[' + MARK_ATTR + '="1"], [' + MARK_ATTR + '="1"] *');
+    for (var i = 0; i < els.length; i++) releaseFontInline(els[i]);
+  }
+
+  function enforceFontInline() {
+    ensureFontAuthStyle();
+    if (currentFontStack) {
+      var els = document.querySelectorAll('[' + MARK_ATTR + '="1"], [' + MARK_ATTR + '="1"] *');
+      for (var i = 0; i < els.length; i++) setImportantFont(els[i], currentFontStack);
+    }
+    if (typeof panel !== 'undefined' && panel) {
+      setImportantFont(panel, PANEL_FONT_STACK);
+      var ctrls = panel.querySelectorAll('input,select,button');
+      for (var j = 0; j < ctrls.length; j++) setImportantFont(ctrls[j], PANEL_FONT_STACK);
+    }
+  }
+
+  function setFontAuthority(family) {
+    var clean = family ? String(family).replace(/["'\\;{}<>]/g, '').trim() : '';
+    currentFontFamily = clean;
+    currentFontStack = clean ? '"' + clean + '","Zen Kurenaido",system-ui,sans-serif' : '';
+    if (clean) ensureGoogleFont(clean);
+    var st = ensureFontAuthStyle();
+    st.textContent = buildFontAuthCss();
+    if (!clean) releaseNameFonts();
+    enforceFontInline();
+  }
+
+  // プロファイルCSS内の font-family 宣言を !important 化
+  function hardenFontCss(css) {
+    if (!css) return '';
+    return css.replace(/(^|[{;\s])font-family\s*:\s*([^;{}]+)/gi, function (m, pre, val) {
+      var v = val.replace(/!\s*important/gi, '').trim();
+      return pre + 'font-family: ' + v + ' !important';
+    });
   }
 
   function loadDisplayName() {
@@ -253,6 +290,7 @@
     var txt = normalizeText(el);
     var marked = el.getAttribute(MARK_ATTR) === '1';
     if (txt === DISPLAY_NAME || marked) {
+      releaseFontInline(el);
       el.textContent = ORIGINAL_NAME;
       el.removeAttribute(MARK_ATTR);
       el.removeAttribute(SPLIT_ATTR);
@@ -275,285 +313,22 @@
     return root || null;
   }
 
-  function cleanupCharHandlers(root) {
-    for (var i = charAnimHandlers.length - 1; i >= 0; i--) {
-      var h = charAnimHandlers[i];
-      if (!root || root.contains(h.el)) {
-        try { h.el.removeEventListener(h.type, h.fn); } catch (e) {}
-        charAnimHandlers.splice(i, 1);
-      }
-    }
-  }
-
-  // ===== 追加: 影同期用スタイル =====
-  function ensureShadowSyncStyle() {
-    var st = document.getElementById(shadowSyncStyleId);
-    if (!st) {
-      st = document.createElement('style');
-      st.id = shadowSyncStyleId;
-      document.head.appendChild(st);
-    }
-    return st;
-  }
-
-  // 影レイヤーを本体と「同じ構造・同じ位置・同じアニメーション」で重ねる。
-  // 影は通常「本体の下に少しずらして」描画されるが、ここでは本体と同じ座標に固定し、
-  // 本体の char 変数をコピーすることで、Split状態でも影がぴったり同期する。
-  function buildShadowSyncCss() {
-    if (!currentSyncShadow) return '';
-    return [
-      /* 影レイヤー自体は非表示にせず、本体と完全に同じ位置・同じ変数で動かす */
-      '[class*="shadow-text__Shadow"]{',
-      '  pointer-events:none !important;',
-      '}',
-      /* 影側の .xmi-char は本体側からコピーされた --xmi-char-* を使うので、
-         念のため transition / animation のタイミングを揃える */
-      '[class*="shadow-text__Shadow"] .xmi-char{',
-      '  vertical-align:baseline !important;',
-      '  line-height:inherit !important;',
-      '  letter-spacing:0 !important;',
-      '}',
-      /* 影レイヤーのテキストが本体とズレないよう、影側の transform を無効化して
-         本体側の transform のみで動かす（影は本体に追従する） */
-      '[class*="shadow-text__Shadow"] .xmi-char{',
-      '  animation:none !important;',
-      '  transform:translate(var(--xmi-shadow-dx, 0px), var(--xmi-shadow-dy, 0px)) !important;',
-      '}',
-      /* 影側のベース要素も本体と同じフォント・行高に */
-      '[class*="shadow-text__Shadow"]{',
-      '  font-family:inherit !important;',
-      '  line-height:inherit !important;',
-      '}'
-    ].join('\n');
-  }
-
-  function applyShadowSyncStyle() {
-    var st = ensureShadowSyncStyle();
-    st.textContent = buildShadowSyncCss();
-  }
-
-  // 本体レイヤーの .xmi-char から --xmi-char-* 変数を影レイヤーの対応 char にコピーする
-  function syncShadowLayer(root, parts) {
-    if (!currentSyncShadow) return;
-    if (!parts || !parts.shadow || !parts.text) return;
-
-    for (var s = 0; s < parts.shadow.length; s++) {
-      var shadowEl = parts.shadow[s];
-      // 対応する本体レイヤーを探す（同インデックス優先、なければ最初の text）
-      var textEl = parts.text[s] || parts.text[0];
-      if (!textEl) continue;
-
-      // 影レイヤーの文字列を本体と同一に
-      var textStr = normalizeText(textEl);
-      if (normalizeText(shadowEl) !== textStr) {
-        shadowEl.textContent = textStr;
-        shadowEl.removeAttribute(SPLIT_ATTR);
-      }
-      shadowEl.setAttribute(MARK_ATTR, '1');
-
-      // Split状態なら、影側も同じ分割構造にする
-      if (currentAnimSplit) {
-        if (shadowEl.getAttribute(SPLIT_ATTR) !== '1') {
-          splitChars(shadowEl, currentSplitOpts);
-        }
-        // 本体側の char 変数を影側の対応 char にコピー
-        var textChars = textEl.querySelectorAll('.xmi-char');
-        var shadowChars = shadowEl.querySelectorAll('.xmi-char');
-        var n = Math.min(textChars.length, shadowChars.length);
-        for (var i = 0; i < n; i++) {
-          copyCharVars(textChars[i], shadowChars[i]);
-        }
-      } else {
-        // Splitでない場合も、影側の char があれば変数をコピー
-        var tChars = textEl.querySelectorAll('.xmi-char');
-        var sChars = shadowEl.querySelectorAll('.xmi-char');
-        var m = Math.min(tChars.length, sChars.length);
-        for (var j = 0; j < m; j++) {
-          copyCharVars(tChars[j], sChars[j]);
-        }
-      }
-    }
-  }
-
-  // 本体 char → 影 char へ --xmi-char-* 変数をコピー
-  function copyCharVars(src, dst) {
-    if (!src || !dst) return;
-    var vars = [
-      '--xmi-char-dur', '--xmi-char-delay', '--xmi-char-amp',
-      '--xmi-char-hue', '--xmi-char-dir', '--xmi-char-glow',
-      '--xmi-char-rot', '--xmi-char-scale', '--xmi-char-index',
-      '--xmi-char-x', '--xmi-char-y', '--xmi-char-w', '--xmi-char-h',
-      '--xmi-char-gap', '--xmi-char-line',
-      '--xmi-char-dist', '--xmi-char-dx', '--xmi-char-dy'
-    ];
-    for (var i = 0; i < vars.length; i++) {
-      var v = src.style.getPropertyValue(vars[i]);
-      if (v) dst.style.setProperty(vars[i], v);
-    }
-    // 影側の transform は本体の transform をコピーせず、
-    // CSS側で translate(var(--xmi-shadow-dx/dy)) に固定するので、
-    // ここでは本体の transform をそのままコピーしない（二重移動を防ぐ）
-  }
-
-  // ===== 修正点1: splitChars でベースライン・行高・letter-spacing を揃える =====
-  function splitChars(el, opts) {
+  function splitChars(el) {
     if (!el) return;
     if (el.getAttribute(SPLIT_ATTR) === '1') return;
-    opts = opts || {};
     var text = normalizeText(el);
     if (!text) return;
-
-    cleanupCharHandlers(el);
     while (el.firstChild) el.removeChild(el.firstChild);
-
-    el.style.letterSpacing = el.style.letterSpacing || '';
-    el.setAttribute('data-xmi-char-split', '1');
-
     for (var i = 0; i < text.length; i++) {
       var ch = text[i];
-      var isSpace = (ch === ' ' || ch === '\u3000');
-
+      if (ch === ' ') { el.appendChild(document.createTextNode(' ')); continue; }
       var span = document.createElement('span');
-      span.className = 'xmi-char' + (isSpace ? ' xmi-space' : '');
-      span.setAttribute('data-xmi-char-index', String(i));
-      span.setAttribute('data-xmi-char-rand', '1');
-
-      span.style.display = 'inline-block';
-      span.style.verticalAlign = 'baseline';
-      span.style.lineHeight = 'inherit';
-      span.style.letterSpacing = '0';
-
-      var rnd = {
-        dur: (0.6 + Math.random() * 2.4).toFixed(3),
-        delay: (Math.random() * 1.5).toFixed(3),
-        amp: (0.5 + Math.random() * 2.5).toFixed(3),
-        hue: Math.floor(Math.random() * 360),
-        dir: (Math.random() < 0.5 ? -1 : 1),
-        glow: (0.4 + Math.random() * 0.8).toFixed(3),
-        rot: (Math.random() * 30 - 15).toFixed(2),
-        scale: (0.85 + Math.random() * 0.4).toFixed(3)
-      };
-      span.style.setProperty('--xmi-char-dur', rnd.dur + 's');
-      span.style.setProperty('--xmi-char-delay', rnd.delay + 's');
-      span.style.setProperty('--xmi-char-amp', rnd.amp);
-      span.style.setProperty('--xmi-char-hue', String(rnd.hue));
-      span.style.setProperty('--xmi-char-dir', String(rnd.dir));
-      span.style.setProperty('--xmi-char-glow', rnd.glow);
-      span.style.setProperty('--xmi-char-rot', rnd.rot + 'deg');
-      span.style.setProperty('--xmi-char-scale', rnd.scale);
+      span.className = 'xmi-char';
+      span.textContent = ch;
       span.style.setProperty('--xmi-char-index', String(i));
-
-      var inner = document.createElement('span');
-      inner.className = 'xmi-char__inner';
-      inner.style.display = 'inline-block';
-      inner.style.verticalAlign = 'baseline';
-      inner.style.lineHeight = 'inherit';
-      inner.style.letterSpacing = '0';
-
-      if (isSpace) {
-        inner.textContent = ch;
-      } else if (opts.svgPerChar) {
-        var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('class', 'xmi-char__svg');
-        svg.setAttribute('viewBox', '0 0 1 1');
-        svg.setAttribute('preserveAspectRatio', 'none');
-        svg.style.display = 'inline-block';
-        svg.style.verticalAlign = 'baseline';
-        var txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-        txt.setAttribute('x', '0.5');
-        txt.setAttribute('y', '0.85');
-        txt.setAttribute('text-anchor', 'middle');
-        txt.setAttribute('font-size', '1');
-        txt.textContent = ch;
-        svg.appendChild(txt);
-        inner.appendChild(svg);
-      } else if (opts.imgPerChar && opts.charImages && opts.charImages[i]) {
-        var img = document.createElement('img');
-        img.src = opts.charImages[i];
-        img.alt = ch;
-        img.className = 'xmi-char__img';
-        img.style.display = 'inline-block';
-        img.style.verticalAlign = 'baseline';
-        inner.appendChild(img);
-      } else {
-        inner.textContent = ch;
-      }
-
-      if (opts.charTitles && opts.charTitles[i]) {
-        span.title = String(opts.charTitles[i]);
-      }
-
-      if (opts.charLinks && opts.charLinks[i]) {
-        var a = document.createElement('a');
-        a.href = String(opts.charLinks[i]);
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        a.style.textDecoration = 'none';
-        a.style.color = 'inherit';
-        a.style.display = 'inline-block';
-        a.style.verticalAlign = 'baseline';
-        a.appendChild(inner);
-        span.appendChild(a);
-      } else {
-        span.appendChild(inner);
-      }
-
-      if (opts.charClick) {
-        (function (s) {
-          var handler = function (ev) {
-            ev.stopPropagation();
-            var cur = s.getAttribute(CHAR_STATE_ATTR) || 'idle';
-            var next = (cur === 'idle') ? 'active' : (cur === 'active' ? 'done' : 'idle');
-            s.setAttribute(CHAR_STATE_ATTR, next);
-            CLICK_COUNT++;
-            document.documentElement.style.setProperty('--xmi-click-count', String(CLICK_COUNT));
-          };
-          s.addEventListener('click', handler);
-          charAnimHandlers.push({ el: s, type: 'click', fn: handler });
-        })(span);
-      }
-
-      (function (s) {
-        var handler = function () {
-          var cur = s.getAttribute(CHAR_STATE_ATTR) || 'idle';
-          s.setAttribute(CHAR_STATE_ATTR, cur === 'idle' ? 'running' : 'idle');
-        };
-        s.addEventListener('animationiteration', handler);
-        charAnimHandlers.push({ el: s, type: 'animationiteration', fn: handler });
-      })(span);
-
       el.appendChild(span);
     }
     el.setAttribute(SPLIT_ATTR, '1');
-    measureCharLayout(el);
-  }
-
-  // ===== 修正点3: レイアウト計測は本文レイヤー優先。影レイヤーとの二重計測を避ける =====
-  function measureCharLayout(container) {
-    var isShadowLayer = container && container.getAttribute && container.getAttribute('data-xmi-name-part') === 'shadow';
-    if (isShadowLayer) return;
-
-    var chars = container.querySelectorAll('.xmi-char');
-    charRects = [];
-    for (var i = 0; i < chars.length; i++) {
-      var r = chars[i].getBoundingClientRect();
-      charRects.push({ el: chars[i], x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height });
-      chars[i].style.setProperty('--xmi-char-x', r.left.toFixed(1) + 'px');
-      chars[i].style.setProperty('--xmi-char-y', r.top.toFixed(1) + 'px');
-      chars[i].style.setProperty('--xmi-char-w', r.width.toFixed(1) + 'px');
-      chars[i].style.setProperty('--xmi-char-h', r.height.toFixed(1) + 'px');
-    }
-    for (var j = 0; j < charRects.length - 1; j++) {
-      var gap = charRects[j + 1].x - charRects[j].x;
-      charRects[j].el.style.setProperty('--xmi-char-gap', gap.toFixed(1) + 'px');
-    }
-    var lineMap = {};
-    var lineIdx = 0;
-    for (var k = 0; k < charRects.length; k++) {
-      var yKey = Math.round(charRects[k].y / 4) * 4;
-      if (lineMap[yKey] === undefined) lineMap[yKey] = lineIdx++;
-      charRects[k].el.style.setProperty('--xmi-char-line', String(lineMap[yKey]));
-    }
   }
 
   function unsplitChars() {
@@ -564,317 +339,13 @@
       while (el.firstChild) el.removeChild(el.firstChild);
       el.textContent = txt;
       el.removeAttribute(SPLIT_ATTR);
-      el.style.letterSpacing = '';
     }
-  }
-
-  function ensurePointerVarsStyle() {
-    var st = document.getElementById(POINTER_VAR_STYLE_ID);
-    if (!st) {
-      st = document.createElement('style');
-      st.id = POINTER_VAR_STYLE_ID;
-      document.head.appendChild(st);
-    }
-    return st;
-  }
-
-  function onPointerMove(ev) {
-    pointerPos.x = ev.clientX;
-    pointerPos.y = ev.clientY;
-    if (pointerRaf) return;
-    pointerRaf = requestAnimationFrame(function () {
-      pointerRaf = null;
-      var rootStyle = document.documentElement.style;
-      rootStyle.setProperty('--xmi-mx', pointerPos.x.toFixed(1) + 'px');
-      rootStyle.setProperty('--xmi-my', pointerPos.y.toFixed(1) + 'px');
-      for (var i = 0; i < charRects.length; i++) {
-        var c = charRects[i];
-        var dx = pointerPos.x - c.x;
-        var dy = pointerPos.y - c.y;
-        var dist = Math.sqrt(dx * dx + dy * dy);
-        c.el.style.setProperty('--xmi-char-dist', dist.toFixed(1) + 'px');
-        c.el.style.setProperty('--xmi-char-dx', dx.toFixed(1) + 'px');
-        c.el.style.setProperty('--xmi-char-dy', dy.toFixed(1) + 'px');
-      }
-      // 追加: ポインタ変数も影側へ同期
-      if (currentSyncShadow) {
-        var shadowChars = document.querySelectorAll('[data-xmi-name-part="shadow"] .xmi-char');
-        for (var s = 0; s < shadowChars.length; s++) {
-          var src = charRects[s] && charRects[s].el;
-          if (src) copyCharVars(src, shadowChars[s]);
-        }
-      }
-    });
-  }
-
-  function startPointerTracking() {
-    if (pointerTracking) return;
-    pointerTracking = true;
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
-  }
-  function stopPointerTracking() {
-    if (!pointerTracking) return;
-    pointerTracking = false;
-    window.removeEventListener('pointermove', onPointerMove);
-    if (pointerRaf) { cancelAnimationFrame(pointerRaf); pointerRaf = null; }
-  }
-
-  function startExternalData(url, varPrefix) {
-    stopExternalData();
-    if (!url) return;
-    var fetchOnce = function () {
-      fetch(url, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (data) {
-        var rootStyle = document.documentElement.style;
-        if (data && typeof data === 'object') {
-          Object.keys(data).forEach(function (k) {
-            var v = data[k];
-            if (typeof v === 'number' || typeof v === 'string') {
-              rootStyle.setProperty('--xmi-ext-' + (varPrefix ? varPrefix + '-' : '') + k, String(v));
-            }
-          });
-        }
-      }).catch(function () {});
-    };
-    fetchOnce();
-    externalDataTimer = setInterval(fetchOnce, 5000);
-  }
-  function stopExternalData() {
-    if (externalDataTimer) { clearInterval(externalDataTimer); externalDataTimer = null; }
-  }
-
-  function startTextSequence(seq, intervalMs) {
-    stopTextSequence();
-    if (!Array.isArray(seq) || seq.length === 0) return;
-    var idx = 0;
-    textSequenceTimer = setInterval(function () {
-      DISPLAY_NAME = String(seq[idx % seq.length]);
-      idx++;
-      withApplyGuard(function () { syncShadowText(); });
-      updateInfo();
-    }, intervalMs || 2000);
-  }
-  function stopTextSequence() {
-    if (textSequenceTimer) { clearInterval(textSequenceTimer); textSequenceTimer = null; }
-  }
-
-  function isInTimeRange(range) {
-    if (!range) return true;
-    var ranges = Array.isArray(range) ? range : [range];
-    var now = new Date();
-    var mins = now.getHours() * 60 + now.getMinutes();
-    for (var i = 0; i < ranges.length; i++) {
-      var m = String(ranges[i]).match(/^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/);
-      if (!m) continue;
-      var start = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
-      var end = parseInt(m[3], 10) * 60 + parseInt(m[4], 10);
-      if (start <= end) { if (mins >= start && mins <= end) return true; }
-      else { if (mins >= start || mins <= end) return true; }
-    }
-    return false;
-  }
-
-  function tryAttachAudio() {
-    if (!window.__xmiIOLAudio || !window.__xmiIOLAudio.context) return;
-    try {
-      var ctx = window.__xmiIOLAudio.context;
-      var src = window.__xmiIOLAudio.source;
-      if (!src) return;
-      audioAnalyser = ctx.createAnalyser();
-      audioAnalyser.fftSize = 256;
-      src.connect(audioAnalyser);
-      var data = new Uint8Array(audioAnalyser.frequencyBinCount);
-      setInterval(function () {
-        audioAnalyser.getByteFrequencyData(data);
-        var sum = 0;
-        for (var i = 0; i < data.length; i++) sum += data[i];
-        var avg = sum / data.length / 255;
-        document.documentElement.style.setProperty('--xmi-audio-level', avg.toFixed(3));
-        document.documentElement.style.setProperty('--xmi-audio-beat', avg > 0.55 ? '1' : '0');
-      }, 50);
-    } catch (e) {}
-  }
-
-  // ===== PixiJS介入ユーティリティ =====
-  function pixiWalk(node, fn) {
-    if (!node) return null;
-    try { if (fn(node)) return node; } catch (e) {}
-    if (node.children) {
-      for (var i = 0; i < node.children.length; i++) {
-        var r = pixiWalk(node.children[i], fn);
-        if (r) return r;
-      }
-    }
-    return null;
-  }
-
-  function pixiIsAlive(node) {
-    try { return !!(node && node.transform && node.parent && !node._destroyed); }
-    catch (e) { return false; }
-  }
-
-  function pixiIsInContainer(node, container) {
-    if (!node || !container) return false;
-    var p = node, depth = 0;
-    while (p && depth < 100) {
-      if (p === container) return true;
-      p = p.parent;
-      depth++;
-    }
-    return false;
-  }
-
-  function pixiEnsureTextureHooked(node) {
-    try {
-      var desc = Object.getOwnPropertyDescriptor(node, 'texture');
-      if (desc && desc.set && desc.set.__xmiHooked) return;
-    } catch (e) {}
-    try {
-      var proto = Object.getPrototypeOf(node);
-      var texDesc = null;
-      while (proto) {
-        var d = Object.getOwnPropertyDescriptor(proto, 'texture');
-        if (d && d.set) { texDesc = d; break; }
-        proto = Object.getPrototypeOf(proto);
-      }
-      if (texDesc && texDesc.set) {
-        if (!node.__xmiOrigTexSet) node.__xmiOrigTexSet = texDesc.set;
-        var hooked = function (v) {};
-        hooked.__xmiHooked = true;
-        Object.defineProperty(node, 'texture', {
-          configurable: true,
-          get: function () { return this._texture; },
-          set: hooked
-        });
-      }
-    } catch (e) {}
-  }
-
-  function pixiIsScaleHookAlive(node) {
-    if (!node || !node.__xmiScaleHooked) return false;
-    try {
-      var d = Object.getOwnPropertyDescriptor(node, 'scale');
-      return !!(d && typeof d.get === 'function');
-    } catch (e) { return false; }
-  }
-
-  function pixiApplyScale(node, scale) {
-    if (!node || !node.scale) return;
-    if (typeof scale !== 'number' || !isFinite(scale) || scale <= 0) scale = 1.0;
-
-    if (node.__xmiScaleHooked && !pixiIsScaleHookAlive(node)) {
-      node.__xmiScaleHooked = false;
-      node.__xmiScaleOrig = null;
-    }
-    if (node.__xmiScaleHooked && node.__xmiScaleOrig) {
-      node.__xmiScaleMul = scale;
-      try {
-        var orig = node.__xmiScaleOrig;
-        var sxs = orig.x < 0 ? -1 : 1;
-        var sys = orig.y < 0 ? -1 : 1;
-        if (Math.abs(orig.x) !== scale) orig.x = sxs * scale;
-        if (Math.abs(orig.y) !== scale) orig.y = sys * scale;
-      } catch (e) {}
-      return;
-    }
-    try {
-      var origScale = node.scale;
-      if (!origScale) return;
-      node.__xmiScaleOrig = origScale;
-      node.__xmiScaleMul = scale;
-      node.__xmiScaleHooked = true;
-      node.__xmiScaleApplied = true;
-
-      var proxy;
-      if (typeof Proxy === 'function') {
-        proxy = new Proxy(origScale, {
-          set: function (target, prop, value) {
-            if (prop === 'x') {
-              var sign = (typeof value === 'number' && value < 0) ? -1 : 1;
-              try { target.x = sign * node.__xmiScaleMul; } catch (e) {}
-              return true;
-            }
-            if (prop === 'y') {
-              var sign = (typeof value === 'number' && value < 0) ? -1 : 1;
-              try { target.y = sign * node.__xmiScaleMul; } catch (e) {}
-              return true;
-            }
-            try { target[prop] = value; } catch (e) {}
-            return true;
-          },
-          get: function (target, prop) {
-            if (prop === 'set') {
-              return function (x, y) {
-                var sx = (typeof x === 'number' && x < 0) ? -1 : 1;
-                var sy = (typeof y === 'number' && y < 0) ? -1 : 1;
-                try {
-                  target.x = sx * node.__xmiScaleMul;
-                  target.y = sy * node.__xmiScaleMul;
-                } catch (e) {}
-              };
-            }
-            return target[prop];
-          }
-        });
-      } else {
-        proxy = origScale;
-      }
-      Object.defineProperty(node, 'scale', {
-        configurable: true,
-        get: function () { return proxy; },
-        set: function (v) {
-          try {
-            if (v && typeof v === 'object' && typeof v.x === 'number' && typeof v.y === 'number') {
-              var sx = (v.x < 0) ? -1 : 1;
-              var sy = (v.y < 0) ? -1 : 1;
-              origScale.x = sx * node.__xmiScaleMul;
-              origScale.y = sy * node.__xmiScaleMul;
-            }
-          } catch (e) {}
-        }
-      });
-      var initSx = origScale.x < 0 ? -1 : 1;
-      var initSy = origScale.y < 0 ? -1 : 1;
-      origScale.x = initSx * scale;
-      origScale.y = initSy * scale;
-    } catch (e) {}
-  }
-
-  function pixiEnforceScale(node, scale) {
-    if (!node || !node.__xmiScaleOrig) return;
-    if (typeof scale !== 'number' || !isFinite(scale) || scale <= 0) return;
-    try {
-      var orig = node.__xmiScaleOrig;
-      var curX = orig.x, curY = orig.y;
-      var wantX = (curX < 0 ? -1 : 1) * scale;
-      var wantY = (curY < 0 ? -1 : 1) * scale;
-      if (Math.abs(curX - wantX) > 0.001) { orig.x = wantX; node._transformID = -1; }
-      if (Math.abs(curY - wantY) > 0.001) { orig.y = wantY; node._transformID = -1; }
-    } catch (e) {}
-  }
-
-  function pixiRefreshNode(node, tint) {
-    if (!node) return;
-    try {
-      if (node.__xmiOrigTexSet && node._texture) {
-        node.__xmiOrigTexSet.call(node, node._texture);
-      }
-      node._textureID = -1;
-      node._textureTrimmedID = -1;
-      node._transformID = -1;
-      node._updateID = (node._updateID || 0) + 1;
-      if (typeof node.updateUvs === 'function') { try { node.updateUvs(); } catch (e) {} }
-      if (typeof node.calculateVertices === 'function') { try { node.calculateVertices(); } catch (e) {} }
-      if (typeof node.updateText === 'function') { try { node.updateText(); } catch (e) {} }
-      if (tint !== null && node.style) {
-        try { node.style.fill = tint; } catch (e) {}
-      }
-    } catch (e) {}
   }
 
   function syncShadowText() {
     var namesReady = !!DISPLAY_NAME;
     var needSplit = currentAnimSplit;
-    if (!namesReady && !needSplit && !currentSyncShadow) return;
+    if (!namesReady && !needSplit && !currentFontStack) return;
 
     var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
     for (var i = 0; i < nickEls.length; i++) {
@@ -888,18 +359,16 @@
           for (var c = 0; c < parts.text.length; c++) applyNameToEl(parts.text[c]);
         }
         if (needSplit) {
-          for (var d = 0; d < parts.shadow.length; d++) splitChars(parts.shadow[d], currentSplitOpts);
-          for (var e = 0; e < parts.text.length; e++) splitChars(parts.text[e], currentSplitOpts);
-        }
-        // ===== 追加: 影同期を常に実行 =====
-        if (currentSyncShadow) {
-          syncShadowLayer(root, parts);
+          for (var d = 0; d < parts.shadow.length; d++) splitChars(parts.shadow[d]);
+          for (var e = 0; e < parts.text.length; e++) splitChars(parts.text[e]);
         }
       } else {
         if (namesReady) applyNameToEl(nick);
-        if (needSplit) splitChars(nick, currentSplitOpts);
+        if (needSplit) splitChars(nick);
       }
     }
+
+    enforceFontInline(); // インライン !important の再強制（他コードの上書きに勝つ）
 
     if (!namesReady) return;
 
@@ -920,13 +389,22 @@
           node.__xmiNameOverride = true;
         }
         if (node.__xmiNameOverride) {
-          if (pixiIsAlive(node)) {
-            pixiEnsureTextureHooked(node);
-            if (currentPixiScale !== null) {
-              pixiApplyScale(node, currentPixiScale);
-              pixiEnforceScale(node, currentPixiScale);
+          if (node._textureID !== undefined) node._textureID = -1;
+          if (node._transformID !== undefined) node._transformID = -1;
+          if (node.dirty !== undefined) node.dirty = true;
+          if (typeof node.updateText === 'function') { try { node.updateText(); } catch (e) {} }
+          if (node.style) {
+            if (currentPixiTint !== null) { try { node.style.fill = currentPixiTint; } catch (e) {} }
+            // Pixi 側もフォントを強制（原値は復元用に保存）
+            if (currentFontFamily) {
+              if (node.__xmiOrigFontFamily === undefined) node.__xmiOrigFontFamily = node.style.fontFamily;
+              if (node.style.fontFamily !== currentFontFamily) {
+                try { node.style.fontFamily = currentFontFamily; } catch (e) {}
+              }
+            } else if (node.__xmiOrigFontFamily !== undefined) {
+              try { node.style.fontFamily = node.__xmiOrigFontFamily; } catch (e) {}
+              delete node.__xmiOrigFontFamily;
             }
-            pixiRefreshNode(node, currentPixiTint);
           }
         }
       }
@@ -938,8 +416,8 @@
 
   function revertAll() {
     if (!ORIGINAL_NAME) return;
+    releaseNameFonts();
     unsplitChars();
-    cleanupCharHandlers();
     var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
     for (var i = 0; i < nickEls.length; i++) {
       var nick = nickEls[i];
@@ -964,23 +442,12 @@
           if (node._transformID !== undefined) node._transformID = -1;
           if (node.dirty !== undefined) node.dirty = true;
           if (typeof node.updateText === 'function') { try { node.updateText(); } catch (e) {} }
-          if (node.style) { try { node.style.fill = ''; } catch (e) {} }
-          if (node.__xmiScaleHooked && node.__xmiScaleOrig) {
-            try {
-              node.__xmiScaleOrig.x = (node.__xmiScaleOrig.x < 0 ? -1 : 1) * 1.0;
-              node.__xmiScaleOrig.y = (node.__xmiScaleOrig.y < 0 ? -1 : 1) * 1.0;
-              node.__xmiScaleMul = 1.0;
-            } catch (e) {}
-          }
-          if (node.__xmiOrigTexSet) {
-            try {
-              Object.defineProperty(node, 'texture', {
-                configurable: true,
-                get: function () { return this._texture; },
-                set: node.__xmiOrigTexSet
-              });
-            } catch (e) {}
-            node.__xmiOrigTexSet = null;
+          if (node.style) {
+            try { node.style.fill = ''; } catch (e) {}
+            if (node.__xmiOrigFontFamily !== undefined) {
+              try { node.style.fontFamily = node.__xmiOrigFontFamily; } catch (e) {}
+              delete node.__xmiOrigFontFamily;
+            }
           }
         }
         if (node.children && Array.isArray(node.children)) {
@@ -1015,35 +482,14 @@
 
   function normalizeAnimCss(css) {
     if (!css) return '';
-    var normalized = css
+    return hardenFontCss(css
       .replace(/\[data-functional-selector="nickname"\]\s+\.xmi-char/g, '.xmi-char')
       .replace(/\[data-xmi-name-part="shadow"\]\s+\.xmi-char/g, '.xmi-char')
       .replace(/\[data-xmi-name-part="text"\]\s+\.xmi-char/g, '.xmi-char')
-      .replace(/\[data-xmi-name-part="hidden"\]\s+\.xmi-char/g, '.xmi-char');
-
-    normalized += '\n' + [
-      '.xmi-char{',
-      '  display:inline-block !important;',
-      '  vertical-align:baseline !important;',
-      '  line-height:inherit !important;',
-      '  letter-spacing:0 !important;',
-      '}',
-      '.xmi-char__inner{',
-      '  display:inline-block !important;',
-      '  vertical-align:baseline !important;',
-      '  line-height:inherit !important;',
-      '  letter-spacing:0 !important;',
-      '}',
-      '[data-functional-selector="nickname"]{',
-      '  letter-spacing:0.15em;',
-      '}'
-    ].join('\n');
-
-    return normalized;
+      .replace(/\[data-xmi-name-part="hidden"\]\s+\.xmi-char/g, '.xmi-char'));
   }
 
-  function applyAnimCss(css, profileKey, profileLabel, vars, pixiTint, split, opts) {
-    opts = opts || {};
+  function applyAnimCss(css, profileKey, profileLabel, vars, pixiTint, split) {
     var wasSplit = currentAnimSplit;
     var willSplit = split === true;
     currentAnimCss = normalizeAnimCss(css) || '';
@@ -1051,38 +497,13 @@
     currentAnimProfileLabel = profileLabel || profileKey || '';
     currentAnimVars = vars || {};
     currentPixiTint = (pixiTint !== undefined && pixiTint !== null && pixiTint !== '') ? pixiTint : null;
-    currentPixiScale = (opts.pixiScale !== undefined && opts.pixiScale !== null && opts.pixiScale !== '') ? Number(opts.pixiScale) : null;
     currentAnimSplit = willSplit;
-    currentSplitOpts = opts;
-
-    // ===== 追加: 影同期設定を反映 =====
-    currentSyncShadow = !!opts.syncShadow;
-    applyShadowSyncStyle();
-
     var st = ensureAnimStyle();
     st.textContent = buildVarsCss(currentAnimVars) + '\n' + currentAnimCss;
-
-    if (opts.font) {
-      ensureGoogleFont(opts.font);
-      reinforceFontAfterLoad(opts.font);
-    }
-
     withApplyGuard(function () {
-      if (wasSplit && !willSplit) { unsplitChars(); cleanupCharHandlers(); }
+      if (wasSplit && !willSplit) unsplitChars();
       syncShadowText();
-      if (willSplit) {
-        var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
-        for (var i = 0; i < nickEls.length; i++) {
-          var root = findShadowRoot(nickEls[i]) || nickEls[i];
-          measureCharLayout(root);
-        }
-      }
     });
-
-    if (opts.pointerTrack) startPointerTracking(); else stopPointerTracking();
-    if (opts.externalUrl) startExternalData(opts.externalUrl, opts.externalPrefix); else stopExternalData();
-    if (opts.textSequence) startTextSequence(opts.textSequence, opts.textSequenceInterval); else stopTextSequence();
-    if (opts.audioSync) tryAttachAudio();
   }
 
   function clearAnimCss() {
@@ -1091,20 +512,11 @@
     currentAnimProfileLabel = '';
     currentAnimVars = {};
     currentPixiTint = null;
-    currentPixiScale = null;
     currentAnimSplit = false;
-    currentSplitOpts = {};
-    // ===== 追加: 影同期もクリア =====
-    currentSyncShadow = false;
-    applyShadowSyncStyle();
-    stopPointerTracking();
-    stopExternalData();
-    stopTextSequence();
     var st = document.getElementById(ANIM_STYLE_ID);
     if (st) st.textContent = '';
-    var fst = document.getElementById(FONT_STYLE_ID);
-    if (fst) fst.textContent = '';
-    withApplyGuard(function () { unsplitChars(); cleanupCharHandlers(); });
+    setFontAuthority(''); // フォント権限も解除（パネル保護は維持）
+    withApplyGuard(function () { unsplitChars(); });
   }
 
   function parseAnimYaml(text) {
@@ -1116,7 +528,6 @@
           (s.charAt(0) === "'" && s.charAt(s.length - 1) === "'")) return s.slice(1, -1);
       if (s === 'true') return true;
       if (s === 'false') return false;
-      if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
       return s;
     }
     function parseBlock(minIndent) {
@@ -1204,13 +615,10 @@
       var pixiTint = (cfg.pixiTint !== undefined) ? cfg.pixiTint : null;
       var label = key;
       var fontFamily = cfg.font ? String(cfg.font) : null;
-      // ===== 追加: 影同期は cfg / entry の syncShadow で制御 =====
-      var syncShadow = (cfg.syncShadow === true || cfg.syncShadow === 'true');
 
-      var entry = null;
       if (cfg.profiles && typeof cfg.profiles === 'object') {
         if (!key) key = Object.keys(cfg.profiles)[0];
-        entry = key ? cfg.profiles[key] : null;
+        var entry = key ? cfg.profiles[key] : null;
         if (entry) {
           if (typeof entry === 'string') css = entry;
           else if (typeof entry === 'object') {
@@ -1220,8 +628,6 @@
             if (entry.split === true || entry.split === 'true') split = true;
             if (entry.pixiTint !== undefined) pixiTint = entry.pixiTint;
             if (entry.font) fontFamily = String(entry.font);
-            if (entry.syncShadow === true || entry.syncShadow === 'true') syncShadow = true;
-            if (entry.syncShadow === false || entry.syncShadow === 'false') syncShadow = false;
           }
         }
       } else if (cfg.css) {
@@ -1230,37 +636,14 @@
 
       if (fontFamily) ensureGoogleFont(fontFamily);
 
-      var timeRange = (entry && entry.timeRange) || cfg.timeRange;
-      if (timeRange && !isInTimeRange(timeRange)) {
-        clearAnimCss();
-        return { applied: false, name: key, label: label, reason: 'outside time range' };
-      }
-
       if (!css) {
         clearAnimCss();
-        return { applied: false, name: key, label: label };
+        if (fontFamily) setFontAuthority(fontFamily); // CSSなしでもフォント権限は適用
+        return { applied: !!fontFamily, name: key, label: label, font: fontFamily };
       }
-
-      var opts = {
-        font: fontFamily,
-        pixiScale: (entry && entry.pixiScale !== undefined) ? entry.pixiScale : (cfg.pixiScale !== undefined ? cfg.pixiScale : null),
-        pointerTrack: !!(entry && entry.pointerTrack) || !!cfg.pointerTrack,
-        externalUrl: (entry && entry.externalUrl) || cfg.externalUrl || null,
-        externalPrefix: (entry && entry.externalPrefix) || cfg.externalPrefix || null,
-        textSequence: (entry && entry.textSequence) || cfg.textSequence || null,
-        textSequenceInterval: (entry && entry.textSequenceInterval) || cfg.textSequenceInterval || 2000,
-        audioSync: !!(entry && entry.audioSync) || !!cfg.audioSync,
-        svgPerChar: !!(entry && entry.svgPerChar) || !!cfg.svgPerChar,
-        imgPerChar: !!(entry && entry.imgPerChar) || !!cfg.imgPerChar,
-        charImages: (entry && entry.charImages) || cfg.charImages || null,
-        charTitles: (entry && entry.charTitles) || cfg.charTitles || null,
-        charLinks: (entry && entry.charLinks) || cfg.charLinks || null,
-        charClick: !!(entry && entry.charClick) || !!cfg.charClick,
-        syncShadow: syncShadow
-      };
-
-      applyAnimCss(css, key, label, vars, pixiTint, split, opts);
-      return { applied: true, name: key, label: label, split: split, font: fontFamily, syncShadow: syncShadow };
+      setFontAuthority(fontFamily || '');
+      applyAnimCss(css, key, label, vars, pixiTint, split);
+      return { applied: true, name: key, label: label, split: split, font: fontFamily };
     }).catch(function (err) {
       console.warn('[NameOverride] anim profile load failed:', err);
       return { applied: false, error: String(err && err.message ? err.message : err) };
@@ -1274,7 +657,11 @@
       if (!observerActive || isApplying) return;
       withApplyGuard(function () { syncShadowText(); });
     });
-    nicknameObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+    // style/class 属性の変更も監視し、他コードのフォント上書きを即時に再強制
+    nicknameObserver.observe(document.body, {
+      childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: ['style', 'class']
+    });
   }
 
   function stopObserver() {
@@ -1299,6 +686,7 @@
 
   // ---- UI ----
   var panel = window.xmiIOL.addTab('name-override', 'Name Override');
+  panel.setAttribute(PANEL_ATTR, '1');
   panel.style.cssText = [
     'display:flex', 'flex-direction:column', 'gap:8px', 'padding:8px',
     'box-sizing:border-box', 'font-family:"Zen Kurenaido",system-ui,sans-serif',
@@ -1406,13 +794,6 @@
     s.style.cssText = 'font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;flex:0 0 auto;';
     return s;
   }
-  function makeCheckbox(checked) {
-    var c = document.createElement('input');
-    c.type = 'checkbox';
-    c.checked = !!checked;
-    c.style.cssText = 'width:16px;height:16px;flex:0 0 auto;cursor:pointer;';
-    return c;
-  }
 
   var islandNames = makeIsland();
   var rowDisp = makeRow();
@@ -1463,14 +844,16 @@
   islandInfo.appendChild(infoCard);
   panel.appendChild(islandInfo);
 
+  setFontAuthority(''); // UI構築直後からパネルのフォントを保護
+
   function updateInfo() {
     infoCard.textContent =
       '元の名前: ' + (ORIGINAL_NAME || '(WS待機中)') + '\n' +
       '表示名: ' + (DISPLAY_NAME || '(未設定)') + '\n' +
       'Observer: ' + (observerActive ? '作動中' : '停止中') + '\n' +
       '装飾: ' + (currentAnimProfileLabel || currentAnimProfileName || 'なし') + (currentAnimCss ? '（適用中）' : '') + '\n' +
+      'フォント: ' + (currentFontFamily ? currentFontFamily + '（強制適用）' : '(プロファイル未指定)') + '\n' +
       '分割: ' + (currentAnimSplit ? '有効' : '無効') + '\n' +
-      '影同期: ' + (currentSyncShadow ? '有効' : '無効') + '\n' +
       '実行間隔: ' + UPDATE_INTERVAL_MS + 'ms';
   }
   updateInfo();
@@ -1522,13 +905,11 @@
     saveAnimName(sel || null);
     if (sel) {
       applyAnimProfile(sel).then(function (r) {
-        if (r && r.applied) {
-          animStatus.textContent = '適用中: ' + (r.label || r.name);
-        }
+        if (r && r.applied) animStatus.textContent = '適用中: ' + (r.label || r.name);
+        updateInfo();
       });
     } else {
       clearAnimCss();
-      withApplyGuard(function () { syncShadowText(); });
     }
     statusEl.textContent = '実行中（Observer作動）';
     updateInfo();
@@ -1538,8 +919,6 @@
     stopObserver();
     stopSync();
     clearAnimCss();
-    currentSyncShadow = false;
-    applyShadowSyncStyle();
     withApplyGuard(function () { revertAll(); });
     saveAnimName(null);
     animSelect.value = '';
@@ -1553,7 +932,6 @@
     saveAnimName(sel || null);
     if (!sel) {
       clearAnimCss();
-      withApplyGuard(function () { syncShadowText(); });
       animStatus.textContent = 'なし';
       updateInfo();
       return;
@@ -1570,8 +948,6 @@
       updateInfo();
     });
   });
-
-  // （影同期はプロファイル由来のみ。UIチェックボックスは廃止）
 
   function init() {
     registerWsHandler();
@@ -1614,35 +990,16 @@
     stopObserver();
     unregisterWsHandler();
     clearAnimCss();
-    try {
-      var app = window.__PIXI_APP__;
-      if (app && app.stage) {
-        (function traverseAndCleanup(node) {
-          if (!node) return;
-          if (node.__xmiScaleHooked && node.__xmiScaleOrig) {
-            try {
-              node.__xmiScaleOrig.x = (node.__xmiScaleOrig.x < 0 ? -1 : 1) * 1.0;
-              node.__xmiScaleOrig.y = (node.__xmiScaleOrig.y < 0 ? -1 : 1) * 1.0;
-              node.__xmiScaleMul = 1.0;
-            } catch (e) {}
-            node.__xmiScaleHooked = false;
-          }
-          if (node.__xmiOrigTexSet) {
-            try {
-              Object.defineProperty(node, 'texture', {
-                configurable: true,
-                get: function () { return this._texture; },
-                set: node.__xmiOrigTexSet
-              });
-            } catch (e) {}
-            node.__xmiOrigTexSet = null;
-          }
-          if (node.children && Array.isArray(node.children)) {
-            for (var i = 0; i < node.children.length; i++) traverseAndCleanup(node.children[i]);
-          }
-        })(app.stage);
-      }
-    } catch (e) {}
+    releaseNameFonts();
+    if (panel) {
+      releaseFontInline(panel);
+      var ctrls = panel.querySelectorAll('input,select,button');
+      for (var j = 0; j < ctrls.length; j++) releaseFontInline(ctrls[j]);
+    }
+    var st = document.getElementById(FONT_AUTH_STYLE_ID);
+    if (st && st.parentNode) st.parentNode.removeChild(st);
+    var ld = document.getElementById(FONT_LAYER_DECL_ID);
+    if (ld && ld.parentNode) ld.parentNode.removeChild(ld);
   }
 
   if (typeof window.xmiIOL.onCleanup === 'function') {
@@ -1661,6 +1018,7 @@
     revert: revertAll,
     applyAnim: applyAnimProfile,
     clearAnim: clearAnimCss,
+    setFont: function (f) { setFontAuthority(f || ''); updateInfo(); },
     getConfig: function () {
       return {
         original: ORIGINAL_NAME,
@@ -1670,8 +1028,8 @@
         animProfile: currentAnimProfileName,
         animProfileLabel: currentAnimProfileLabel,
         split: currentAnimSplit,
-        pixiScale: currentPixiScale,
-        syncShadow: currentSyncShadow
+        font: currentFontFamily,
+        fontStack: currentFontStack
       };
     },
     setDisplay: function (d) {

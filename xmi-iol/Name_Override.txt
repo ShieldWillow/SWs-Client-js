@@ -433,85 +433,79 @@
     withApplyGuard(function () { unsplitChars(); });
   }
 
-  // 簡易 YAML パーサ
+  // ==========================================
+  // 簡易 YAML パーサ（再帰・インデントベース）
+  // ==========================================
   function parseAnimYaml(text) {
-    var out = {};
     var lines = String(text).split(/\r?\n/);
     var i = 0;
 
-    function readBlock() {
-      var indent = null;
-      var buf = [];
-      while (i < lines.length) {
-        var l = lines[i];
-        if (/^\s*$/.test(l)) { buf.push(''); i++; continue; }
-        var im = l.match(/^(\s*)/);
-        var ind = im ? im[1].length : 0;
-        if (indent === null) indent = ind;
-        if (ind < indent) break;
-        buf.push(l.slice(indent));
-        i++;
+    function parseScalar(s) {
+      s = s.trim();
+      if ((s.charAt(0) === '"' && s.charAt(s.length - 1) === '"') ||
+          (s.charAt(0) === "'" && s.charAt(s.length - 1) === "'")) {
+        return s.slice(1, -1);
       }
-      return buf.join('\n');
+      if (s === 'true') return true;
+      if (s === 'false') return false;
+      return s;
     }
 
-    while (i < lines.length) {
-      var line = lines[i];
-      if (/^\s*#/.test(line) || /^\s*$/.test(line)) { i++; continue; }
+    function parseBlock(minIndent) {
+      var obj = {};
+      while (i < lines.length) {
+        var line = lines[i];
+        if (/^\s*$/.test(line) || /^\s*#/.test(line)) { i++; continue; }
 
-      var m = line.match(/^\s*([A-Za-z0-9_\-]+|"[^"]+"|'[^']+')\s*:\s*(.*?)\s*$/);
-      if (!m) { i++; continue; }
-      var key = m[1].replace(/^["']|["']$/g, '');
-      var val = m[2];
+        var indentMatch = line.match(/^(\s*)/);
+        var indent = indentMatch ? indentMatch[1].length : 0;
+        if (indent < minIndent) break;
 
-      if (val === '|' || val === '>' || val === '|-' || val === '>-') {
-        i++;
-        out[key] = readBlock();
-        continue;
-      }
+        var m = line.match(/^\s*([A-Za-z0-9_\-]+|"[^"]+"|'[^']+')\s*:\s*(.*?)\s*$/);
+        if (!m) { i++; continue; }
 
-      if (val === '') {
-        i++;
-        var nested = {};
-        var childIndent = null;
-        while (i < lines.length) {
-          var l2 = lines[i];
-          if (/^\s*$/.test(l2) || /^\s*#/.test(l2)) { i++; continue; }
-          var cm = l2.match(/^(\s*)([A-Za-z0-9_\-]+|"[^"]+"|'[^']+')\s*:\s*(.*?)\s*$/);
-          if (!cm) break;
-          var cInd = cm[1].length;
-          if (childIndent === null) childIndent = cInd;
-          if (cInd < childIndent) break;
-          var cKey = cm[2].replace(/^["']|["']$/g, '');
-          var cVal = cm[3];
-          if (cVal === '|' || cVal === '>' || cVal === '|-' || cVal === '>-') {
-            i++;
-            var cIndent2 = null;
-            var cBuf = [];
-            while (i < lines.length) {
-              var l3 = lines[i];
-              if (/^\s*$/.test(l3)) { cBuf.push(''); i++; continue; }
-              var im3 = l3.match(/^(\s*)/);
-              var ind3 = im3 ? im3[1].length : 0;
-              if (cIndent2 === null) cIndent2 = ind3;
-              if (ind3 < cIndent2) break;
-              cBuf.push(l3.slice(cIndent2));
-              i++;
-            }
-            nested[cKey] = cBuf.join('\n');
-          } else {
-            nested[cKey] = cVal.replace(/^["']|["']$/g, '');
+        var key = m[1].replace(/^["']|["']$/g, '');
+        var val = m[2];
+
+        if (val === '|' || val === '>' || val === '|-' || val === '>-') {
+          i++;
+          var blockLines = [];
+          var blockIndent = null;
+          while (i < lines.length) {
+            var l = lines[i];
+            if (/^\s*$/.test(l)) { blockLines.push(''); i++; continue; }
+            var im = l.match(/^(\s*)/);
+            var ind = im ? im[1].length : 0;
+            if (blockIndent === null) blockIndent = ind;
+            if (ind < blockIndent) break;
+            blockLines.push(l.slice(blockIndent));
             i++;
           }
+          obj[key] = blockLines.join('\n');
+        } else if (val === '') {
+          i++;
+          var j = i;
+          while (j < lines.length && (/^\s*$/.test(lines[j]) || /^\s*#/.test(lines[j]))) j++;
+          if (j < lines.length) {
+            var im2 = lines[j].match(/^(\s*)/);
+            var childIndent = im2 ? im2[1].length : 0;
+            if (childIndent > indent) {
+              obj[key] = parseBlock(childIndent);
+            } else {
+              obj[key] = '';
+            }
+          } else {
+            obj[key] = '';
+          }
+        } else {
+          obj[key] = parseScalar(val);
+          i++;
         }
-        out[key] = nested;
-        continue;
       }
-
-      out[key] = val.replace(/^["']|["']$/g, '');
-      i++;
+      return obj;
     }
-    return out;
+
+    return parseBlock(0);
   }
 
   function fetchAnimProfile(force) {

@@ -1,134 +1,105 @@
 profiles:
-  "ink_live":
-    label: "水墨画(活気・流動)"
+  "ink_dynamic":
+    label: "水墨画(動的・活気)"
     split: true
     font: "Yuji Syuku"
     css: |
       /* 
-       * 墨の流れを表現するための背景移動アニメーション
+       * 1. 筆圧と角度の変化を表すメインアニメーション
+       * skewX で払い、scaleY で押し付け、rotate で揺らす
+       * ランダム変数 --xmi-char-amp, --xmi-char-dir を利用して個性的な動きに
        */
-      @keyframes xmiInkFlow {
-        0% {
-          background-position: 0% 50%;
-        }
-        50% {
-          background-position: 100% 50%;
-        }
-        100% {
-          background-position: 0% 50%;
-        }
-      }
-
-      /* 
-       * 筆の動きそのものを表現する複合トランスフォーム
-       * translateY(上下), rotate(傾き), skewX(横引き/払い), scaleY(筆圧による厚み)
-       */
-      @keyframes xmiBrushStrokeLive {
+      @keyframes xmiBrushDynamic {
         0%, 100% {
-          transform: translateY(0px) rotate(0deg) skewX(0deg) scaleY(1);
+          transform: 
+            translateY(0px) 
+            rotate(calc(var(--xmi-char-rot, 0deg) * 0.5)) 
+            skewX(0deg) 
+            scaleY(1);
           opacity: 0.95;
-          filter: blur(0px) contrast(1.1);
         }
-        20% {
-          /* 書き始めの勢いとわずかな上昇り */
-          transform: translateY(-1.5px) rotate(-1deg) skewX(2deg) scaleY(1.08);
+        25% {
+          /* 書き始め：勢いよく上昇し、少し傾く */
+          transform: 
+            translateY(calc(var(--xmi-char-amp, 1) * -1.5px)) 
+            rotate(calc(var(--xmi-char-rot, 0deg) * 1.2)) 
+            skewX(calc(var(--xmi-char-dir, 1) * 2deg)) 
+            scaleY(calc(1 + var(--xmi-char-scale, 1) * 0.05));
           opacity: 1;
-          filter: blur(0.2px) contrast(1.25);
         }
-        40% {
-          /* 払い動作での右への流れと下がり */
-          transform: translateY(1px) rotate(1.5deg) skewX(-3deg) scaleY(0.95);
+        50% {
+          /* 折り返し：下がりながら反対方向へ引き、厚くなる */
+          transform: 
+            translateY(calc(var(--xmi-char-amp, 1) * 1px)) 
+            rotate(calc(var(--xmi-char-rot, 0deg) * -0.8)) 
+            skewX(calc(var(--xmi-char-dir, 1) * -3deg)) 
+            scaleY(calc(1 - var(--xmi-char-scale, 1) * 0.04));
           opacity: 0.9;
-          filter: blur(0px) contrast(1.05);
         }
-        60% {
-          /* 折り返しの急激な向き変えと厚みの増大 */
-          transform: translateY(-0.5px) rotate(-2deg) skewX(1deg) scaleY(1.12);
-          opacity: 1;
-          filter: blur(0.3px) contrast(1.3);
-        }
-        80% {
-          /* 収束前の余韻と軽い浮遊感 */
-          transform: translateY(0.8px) rotate(0.5deg) skewX(-1deg) scaleY(0.98);
-          opacity: 0.92;
-          filter: blur(0px) contrast(1.1);
+        75% {
+          /* 収束前の余韻：軽く浮き上がり、バランスを整える */
+          transform: 
+            translateY(calc(var(--xmi-char-amp, 1) * -0.5px)) 
+            rotate(calc(var(--xmi-char-rot, 0deg) * 0.3)) 
+            skewX(calc(var(--xmi-char-dir, 1) * 1deg)) 
+            scaleY(1.01);
+          opacity: 0.98;
         }
       }
 
       /* 
-       * 墨のにじみと光沢感を強調するシャドウアニメーション
+       * 2. 墨の湿度とコントラストの変動 (Filter/Shadow)
+       * 背景を使わず、光と影の強弱だけで「湿った墨」から「乾いた墨」への遷移を表現
        */
-      @keyframes xmiInkShimmer {
+      @keyframes xmiInkTextureDynamic {
         0%, 100% {
+          filter: contrast(1.1) brightness(0.95) blur(0px);
           text-shadow: 
-            0 0 1px rgba(0, 0, 0, 0.8),
-            0 2px 4px rgba(0, 0, 0, 0.4),
-            inset 0 0 2px rgba(255, 255, 255, 0.1);
+            0 0 1px rgba(0,0,0,0.8),
+            0 1px 2px rgba(0,0,0,0.4);
         }
         50% {
-          /* 中心部がくっきりとし、周囲がわずかに滲む効果 */
+          /* 中心部がくっきりとし、周囲がわずかに滲む瞬間を作る */
+          filter: contrast(1.35) brightness(1.05) blur(0.3px);
           text-shadow: 
-            0 0 0.5px rgba(0, 0, 0, 1),
-            0 1px 2px rgba(0, 0, 0, 0.6),
-            inset 0 0 3px rgba(255, 255, 255, 0.2);
+            0 0 0.5px rgba(0,0,0,1),
+            0 2px 4px rgba(0,0,0,0.6),
+            inset 0 0 1px rgba(255,255,255,0.1);
         }
       }
 
       .xmi-char {
         display: inline-block;
         font-family: "Yuji Syuku", serif;
-        font-weight: 700; /* 筆致を活かすためやや太め推奨だが、フォント依存なので調整可 */
-        
-        /* 透明にして背景画像をテキストにクリップ */
-        color: transparent;
-        -webkit-text-fill-color: transparent;
+        font-weight: 400; /* Yuji Syuku は Regular のみなので、太さは transform で誤魔化す */
         
         /* 
-         * 濃い墨色から薄い灰までを含む複雑なグラデーション
-         * background-size を大きくすることで、position 移動時に模様が流れて見えるようにする
+         * 纯色に近い黒を使い、Filter で質感をコントロールする方が安定。
+         * 背景グラデーションは使わないことで「断絶感」を完全に排除。
          */
-        background-image: 
-          linear-gradient(
-            115deg,
-            #000000 0%,
-            #1a1a1a 15%,
-            #4d4d4d 30%,
-            #8c8c8c 45%,
-            #e6e6e6 50%, /* ハイライト部分 */
-            #b3b3b3 55%,
-            #333333 70%,
-            #000000 100%
-          ),
-          radial-gradient(
-            circle at 30% 30%,
-            rgba(255, 255, 255, 0.15) 0%,
-            transparent 60%
-          );
-          
-        background-size: 200% 200%, 100% 100%;
-        background-repeat: no-repeat, no-repeat;
-        background-blend-mode: overlay, normal;
-        background-clip: text;
-        -webkit-background-clip: text;
-
-        /* アニメーション設定 */
+        color: #050505; 
+        
+        /* アニメーションの適用 */
         animation:
-          xmiBrushStrokeLive 3s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite,
-          xmiInkFlow 4s ease-in-out infinite,
-          xmiInkShimmer 2.5s ease-in-out infinite;
+          xmiBrushDynamic var(--xmi-char-dur, 3s) cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite,
+          xmiInkTextureDynamic calc(var(--xmi-char-dur, 3s) * 1.2) ease-in-out infinite;
 
         /* 
-         * 文字ごとに遅延を設定し、波のように連動して動くようにする
-         * index が大きいほど少し遅らせることで、左から右へ筆が進む感覚を出す
+         * 波打つような連動効果
+         * index が大きくなるほど遅延が増え、左→右へ情報が伝わる感覚を出す
+         * さらにランダム遅延を加えて不規則性を高める
          */
         animation-delay:
-          calc(var(--xmi-char-index, 0) * -0.15s),
-          calc(var(--xmi-char-index, 0) * -0.2s),
-          calc(var(--xmi-char-index, 0) * -0.1s);
+          calc(var(--xmi-char-index, 0) * -0.15s + var(--xmi-char-delay, 0s)),
+          calc(var(--xmi-char-index, 0) * -0.18s + var(--xmi-char-delay, 0s));
 
-        transform-origin: center bottom; /* 筆を持ち上げる基点を下にする */
+        transform-origin: center bottom; /* 筆を持つ基点を下にする */
         
-        /* 輪郭線も微細に変化させるとより自然ですが、CSS animatable な stroke-width は限定的のため
-           ここでは固定にし、フィルタやシャドウで質感を出しています */
-        -webkit-text-stroke: 0.5px rgba(0, 0, 0, 0.3);
+        /* ホバー時のインタラクション（オプション） */
+        transition: color 0.3s ease;
+      }
+
+      .xmi-char:hover {
+        color: #1a1a1a;
+        filter: brightness(1.2);
       }

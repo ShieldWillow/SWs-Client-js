@@ -1430,12 +1430,6 @@
   islandAnim.appendChild(rowAnim);
   var animStatus = makeStatus('未読込');
   islandAnim.appendChild(animStatus);
-  // ===== 追加: 影同期チェックボックス =====
-  var rowSyncShadow = makeRow();
-  rowSyncShadow.appendChild(makeLabel('影を本体と同期'));
-  var cbSyncShadow = makeCheckbox(false);
-  rowSyncShadow.appendChild(cbSyncShadow);
-  islandAnim.appendChild(rowSyncShadow);
   panel.appendChild(islandAnim);
 
   var islandControl = makeIsland();
@@ -1521,9 +1515,6 @@
     if (!d) { statusEl.textContent = '表示名を入力してください'; return; }
     DISPLAY_NAME = d;
     saveDisplayName();
-    // 影同期チェックボックスを常に反映
-    currentSyncShadow = cbSyncShadow.checked;
-    applyShadowSyncStyle();
     if (!observerActive) startObserver();
     withApplyGuard(function () { syncShadowText(); });
     if (!isInitialized) startSync();
@@ -1532,17 +1523,11 @@
     if (sel) {
       applyAnimProfile(sel).then(function (r) {
         if (r && r.applied) {
-          // プロファイル適用後もチェックボックス状態を優先
-          currentSyncShadow = cbSyncShadow.checked;
-          applyShadowSyncStyle();
-          withApplyGuard(function () { syncShadowText(); });
           animStatus.textContent = '適用中: ' + (r.label || r.name);
         }
       });
     } else {
       clearAnimCss();
-      currentSyncShadow = cbSyncShadow.checked;
-      applyShadowSyncStyle();
       withApplyGuard(function () { syncShadowText(); });
     }
     statusEl.textContent = '実行中（Observer作動）';
@@ -1554,7 +1539,6 @@
     stopSync();
     clearAnimCss();
     currentSyncShadow = false;
-    cbSyncShadow.checked = false;
     applyShadowSyncStyle();
     withApplyGuard(function () { revertAll(); });
     saveAnimName(null);
@@ -1569,8 +1553,6 @@
     saveAnimName(sel || null);
     if (!sel) {
       clearAnimCss();
-      currentSyncShadow = cbSyncShadow.checked;
-      applyShadowSyncStyle();
       withApplyGuard(function () { syncShadowText(); });
       animStatus.textContent = 'なし';
       updateInfo();
@@ -1580,9 +1562,6 @@
     if (!isInitialized) startSync();
     applyAnimProfile(sel).then(function (r) {
       if (r && r.applied) {
-        currentSyncShadow = cbSyncShadow.checked;
-        applyShadowSyncStyle();
-        withApplyGuard(function () { syncShadowText(); });
         animStatus.textContent = '適用中: ' + (r.label || r.name);
         statusEl.textContent = '実行中（Observer作動）';
       } else if (r && r.error) {
@@ -1592,13 +1571,7 @@
     });
   });
 
-  // ===== 追加: チェックボックス変更時に即時反映 =====
-  cbSyncShadow.addEventListener('change', function () {
-    currentSyncShadow = cbSyncShadow.checked;
-    applyShadowSyncStyle();
-    withApplyGuard(function () { syncShadowText(); });
-    updateInfo();
-  });
+  // （影同期はプロファイル由来のみ。UIチェックボックスは廃止）
 
   function init() {
     registerWsHandler();
@@ -1616,24 +1589,11 @@
         }
         if (exists) {
           animSelect.value = targetAnim;
-          // プロファイル側の syncShadow をチェックボックスに反映
-          var entry = cfg.profiles && cfg.profiles[targetAnim];
-          var syncFlag = (cfg.syncShadow === true || cfg.syncShadow === 'true');
-          if (entry && typeof entry === 'object') {
-            if (entry.syncShadow === true || entry.syncShadow === 'true') syncFlag = true;
-            if (entry.syncShadow === false || entry.syncShadow === 'false') syncFlag = false;
-          }
-          cbSyncShadow.checked = syncFlag;
-          currentSyncShadow = syncFlag;
-          applyShadowSyncStyle();
           if (!observerActive) startObserver();
           if (!isInitialized) startSync();
           withApplyGuard(function () { syncShadowText(); });
           applyAnimProfile(targetAnim).then(function (r) {
             if (r && r.applied) {
-              currentSyncShadow = cbSyncShadow.checked;
-              applyShadowSyncStyle();
-              withApplyGuard(function () { syncShadowText(); });
               animStatus.textContent = (savedAnim ? '復元: ' : '既定: ') + (r.label || r.name);
               statusEl.textContent = '実行中（Observer作動）';
             }
@@ -1721,14 +1681,6 @@
         inputDisp.value = DISPLAY_NAME;
         updateInfo();
       }
-    },
-    // ===== 追加: API から影同期を切り替え =====
-    setSyncShadow: function (v) {
-      currentSyncShadow = !!v;
-      cbSyncShadow.checked = currentSyncShadow;
-      applyShadowSyncStyle();
-      withApplyGuard(function () { syncShadowText(); });
-      updateInfo();
     },
     getOriginal: function () { return ORIGINAL_NAME; },
     panel: panel,

@@ -1,67 +1,84 @@
-default: "elegant_stable"
+  "elegant_grace":
+    label: "気品ある優雅さ"
+    split: true
+    font: "Shippori Mincho B1"
+    vars:
+      ink_dark: "#2c3e50"   # 深い藍墨色
+      silver_glow: "#8da9b8" # 淡い銀青色
+      soft_light: "#aebfd6"  # 柔らかな光
+    css: |
+      /* 
+       * 1. キーフレーム: 色と光の変化のみで呼吸させる
+       * transform を使わないため、影レイヤーとの位置ズレは原理的に発生しません。
+       */
+      @keyframes xmiElegantBreath {
+        0%, 100% {
+          color: var(--xmi-name-ink-dark);
+          text-shadow: 0 0 2px rgba(141, 169, 184, 0.1);
+          opacity: 0.95;
+        }
+        50% {
+          color: var(--xmi-name-silver-glow);
+          /* 中央付近で最も明るく、周囲に柔らかいグローを出す */
+          text-shadow: 
+            0 0 4px var(--xmi-name-soft-light),
+            0 0 8px rgba(174, 191, 214, 0.3);
+          opacity: 1;
+        }
+      }
 
-profiles:
-    "elegant_stable":
-        label: "気品ある安定(色変化のみ)"
-        split: true
-        font: "Shippori Mincho B1"
-        vars:
-            base_color: "#2c3e50"      # 深い藍墨色
-            highlight_color: "#8da9b8" # 淡い銀青色
-            glow_color: "#aebfd6"      # 発光色
-        css: |
-              /* 
-               * 1. 全体基盤
-               * レイアウトに影響を与えないよう、フォント設定のみ行う
-               */
-              [data-functional-selector="nickname"] {
-                font-family: "Shippori Mincho B1", serif;
-                font-weight: 400;
-                letter-spacing: 0.1em;
-                color: var(--xmi-name-base-color);
-              }
+      /* 
+       * 2. キーフレーム: 極小の浮遊感 (オプション)
+       * ink_pastel のように、サブピクセル単位の微小な移動だけなら
+       * 影レイヤーも追従するため、ズレはほぼ知覚されません。
+       * もし完全に静止させたい場合はこのブロックを削除してください。
+       */
+      @keyframes xmiElegantFloat {
+        0%, 100% {
+          transform: translateY(0px);
+        }
+        50% {
+          /* 0.5px 程度の微動。影との差が出にくい値 */
+          transform: translateY(-0.5px);
+        }
+      }
 
-              /* 
-               * 2. 文字ごとのスタイル (.xmi-char)
-               * 【重要】transform や position を一切使用しない。
-               * ズレの原因となるレイアウト再計算を完全に排除する。
-               */
-              .xmi-char {
-                display: inline-block;
-                
-                /* 初期状態 */
-                color: var(--xmi-name-base-color);
-                text-shadow: none;
-                
-                /* アニメーション: 色と影の変化のみ */
-                animation: elegant_breathe 5s ease-in-out infinite;
-                
-                /* 波打つための遅延 */
-                animation-delay: calc(var(--xmi-char-index, 0) * -0.4s);
-                
-                /* ホバー時のインタラクションも色のみに変更 */
-                transition: color 0.3s ease, text-shadow 0.3s ease;
-              }
+      /* 
+       * 3. .xmi-char への適用
+       * セクタ指定なし。ルールファイルの正規化機能により、
+       * メイン/影の両方に均等に適用されます。
+       */
+      .xmi-char {
+        display: inline-block;
+        font-family: "Shippori Mincho B1", serif;
+        font-weight: 400;
+        letter-spacing: 0.1em;
+        
+        /* 初期状態 */
+        color: var(--xmi-name-ink-dark);
+        
+        /* アニメーション設定 */
+        animation:
+          xmiElegantBreath 6s ease-in-out infinite,
+          xmiElegantFloat 8s ease-in-out infinite;
+          
+        /* 波打つための遅延 (インデックス利用) */
+        animation-delay:
+          calc(var(--xmi-char-index, 0) * -0.4s),
+          calc(var(--xmi-char-index, 0) * -0.5s);
+          
+        /* パフォーマンス最適化 */
+        will-change: color, text-shadow, transform;
+        backface-visibility: hidden;
+      }
 
-              .xmi-char:hover {
-                color: var(--xmi-name-highlight-color);
-                text-shadow: 0 0 8px var(--xmi-name-glow-color);
-              }
-
-              /* 
-               * 3. キーフレーム定義
-               * transform なし。color と text-shadow のみで「浮遊感」を演出
-               */
-              @keyframes elegant_breathe {
-                0%, 100% {
-                  color: var(--xmi-name-base-color);
-                  text-shadow: 0 0 0 rgba(0,0,0,0);
-                  opacity: 0.9;
-                }
-                50% {
-                  color: var(--xmi-name-highlight-color);
-                  /* 柔らかい外光で浮いているように見せる */
-                  text-shadow: 0 0 6px var(--xmi-name-glow-color);
-                  opacity: 1;
-                }
-              }
+      /* 
+       * 4. ホバー時のインタラクション
+       * マウスを乗せた瞬間だけ、少し強調して反応させる
+       */
+      .xmi-char:hover {
+        color: var(--xmi-name-soft-light);
+        text-shadow: 0 0 6px var(--xmi-name-soft-light);
+        transform: translateY(-1px) scale(1.02);
+        transition: all 0.3s ease;
+      }

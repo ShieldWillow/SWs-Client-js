@@ -150,6 +150,10 @@
     var txt = normalizeText(el);
     var marked = el.getAttribute(MARK_ATTR) === '1';
     if (txt === DISPLAY_NAME) { if (!marked) el.setAttribute(MARK_ATTR, '1'); return; }
+    if (!ORIGINAL_NAME && txt) {
+      // ORIGINAL_NAME 未取得なら現在のテキストを元の名前として扱う
+      ORIGINAL_NAME = txt;
+    }
     if (txt === ORIGINAL_NAME || marked) {
       el.textContent = DISPLAY_NAME;
       el.setAttribute(MARK_ATTR, '1');
@@ -187,7 +191,7 @@
   function findShadowRoot(nickEl) {
     var root = nickEl.parentElement;
     while (root && !/shadow-text__Container/.test(root.className || '')) root = root.parentElement;
-    return root || nickEl.parentElement;
+    return root || null; // 見つからなければ null
   }
 
   function splitChars(el) {
@@ -220,7 +224,7 @@
   }
 
   function syncShadowText() {
-    var namesReady = !!(ORIGINAL_NAME && DISPLAY_NAME);
+    var namesReady = !!DISPLAY_NAME;
     var needSplit = currentAnimSplit;
     if (!namesReady && !needSplit) return;
 
@@ -229,6 +233,7 @@
       var nick = nickEls[i];
       var root = findShadowRoot(nick);
       if (root) {
+        // shadow-text__Container がある場合：3つのパーツを処理
         var parts = collectShadowTextParts(root);
         if (namesReady) {
           for (var a = 0; a < parts.hidden.length; a++) applyNameToEl(parts.hidden[a]);
@@ -239,10 +244,11 @@
           for (var d = 0; d < parts.shadow.length; d++) splitChars(parts.shadow[d]);
           for (var e = 0; e < parts.text.length; e++) splitChars(parts.text[e]);
         }
-      } else if (namesReady) {
-        applyNameToEl(nick);
+      } else {
+        // shadow-text__Container がない場合：nick 自身を直接処理
+        if (namesReady) applyNameToEl(nick);
+        if (needSplit) splitChars(nick);
       }
-      if (needSplit) splitChars(nick);
     }
 
     if (!namesReady) return;
@@ -253,6 +259,10 @@
     (function traverseAndReplace(node) {
       if (!node) return;
       if (typeof node.text === 'string') {
+        // ORIGINAL_NAME 未取得なら現在のテキストを元の名前として扱う
+        if (!ORIGINAL_NAME && node.text) {
+          ORIGINAL_NAME = node.text;
+        }
         if (node.text === ORIGINAL_NAME) {
           node.text = DISPLAY_NAME;
           node.__xmiNameOverride = true;

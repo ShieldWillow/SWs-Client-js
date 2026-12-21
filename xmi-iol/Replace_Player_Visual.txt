@@ -18,7 +18,6 @@
   var avatarLoop = null;
 
   // ===== スプライト仕様 =====
-  // Potato=2048 / Low=4096 / High=8192
   var SHEET_SIZES = [2048, 4096, 8192];
   var COLS = 16;
   var MAX_FRAMES = COLS * COLS;
@@ -34,7 +33,6 @@
   var MODE_HIGH = 'high';
   var VALID_MODES = [MODE_POTATO, MODE_LOW, MODE_HIGH];
 
-  // デフォルトは Potato
   var modeOverride = MODE_POTATO;
 
   try {
@@ -42,7 +40,6 @@
     if (savedMode && VALID_MODES.indexOf(savedMode) !== -1) {
       modeOverride = savedMode;
     }
-    // 'auto' など旧値は無視 → デフォルト(Potato)を使用
   } catch (e) {}
 
   function getMode() { return modeOverride; }
@@ -129,7 +126,6 @@
   function getMyPlayerName() {
     if (myPlayerName) return myPlayerName;
 
-    // Name Override ファイルから元の名前を取得（DOM が書き換えられていても正しい名前を返す）
     try {
       if (window.__xmiIOLNameOverride &&
           typeof window.__xmiIOLNameOverride.getOriginal === 'function') {
@@ -141,7 +137,6 @@
       }
     } catch (e) {}
 
-    // DOM から取得（フォールバック）
     try {
       var el = document.querySelector('[data-functional-selector="nickname"]');
       if (el) {
@@ -204,7 +199,7 @@
   }
   function makeStatus() {
     var d = document.createElement('div');
-    d.style.cssText = 'font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;';
+    d.style.cssText = 'font-size:11px;color:#0369a1;letter-spacing:0.03em;font-weight:bold;line-height:1.4;word-break:break-word;';
     return d;
   }
 
@@ -258,20 +253,13 @@
 
   var canvasCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
 
-  // ===== 名前オフセット（Name Override 互換） =====
-  // 2つ目のファイル（Name Override）が node.text を DISPLAY_NAME に書き換えると、
-  // 単純な「node.text に元の名前が含まれるか」判定が失敗する。
-  // 対策：
-  //   - __xmiNameOverride フラグが立っていれば名前ノードと判定
-  //   - 一度名前ノードと判定したら __amiyaNameNode フラグを永続化
+  // ===== 名前オフセット =====
   function applyNameOffset(node) {
     try {
       if (!node || node.text === undefined) return;
 
-      // 名前ノード判定
       if (!node.__amiyaNameNode) {
         if (node.__xmiNameOverride) {
-          // Name Override ファイルが書き換えたノード
           node.__amiyaNameNode = true;
         } else {
           var nm = getMyPlayerName();
@@ -683,7 +671,7 @@
   // ===== 画像ロード =====
   function loadBitmap(url) {
     return fetch(url).then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (!res.ok) throw new Error('HTTP ' + res.status + ' (' + url + ')');
       return res.blob();
     }).then(function (blob) {
       return new Promise(function (resolve, reject) {
@@ -703,7 +691,8 @@
             var h = img.naturalHeight || img.height || 0;
             if (!isAllowedSheetSize(w, h)) {
               cleanup();
-              reject(new Error('画像は 2048/4096/8192 正方のみ対応 (' + w + 'x' + h + ')'));
+              reject(new Error('画像サイズ不正: ' + w + 'x' + h +
+                ' (2048/4096/8192 正方のみ対応)'));
               return;
             }
             var makeBmp = (typeof createImageBitmap === 'function')
@@ -734,7 +723,7 @@
 
         img.onerror = function () {
           cleanup();
-          reject(new Error('画像のデコードに失敗'));
+          reject(new Error('画像デコード失敗 (' + url + ')'));
         };
 
         img.src = objectUrl;
@@ -742,12 +731,15 @@
     });
   }
 
-  // ===== フォールバック候補の生成 =====
+  // ===== フォールバック候補チェーン =====
+  // main fallback = _fallback_fail
+  //   potato : potato -> low -> fail -> main
+  //   low    : low -> potato -> fail -> main
+  //   high   : main -> fail -> low -> potato
   function buildFallbackCandidates(url, sheetKey) {
     if (!url) return [];
-    if (!isKtx2Url(url)) return [];
     if (!sheetKey || !SHEETS[sheetKey] || !Array.isArray(SHEETS[sheetKey].fallbacks)) {
-      return [];
+      return [{ url: url, role: 'main' }];
     }
 
     var list = SHEETS[sheetKey].fallbacks;
@@ -757,24 +749,39 @@
       }
       return null;
     }
-    var failEntry = findByRole('fail');
-    var lowEntry = findByRole('low');
+    var failEntry   = findByRole('fail');
+    var lowEntry    = findByRole('low');
     var potatoEntry = findByRole('potato');
 
-    if (isPotatoMode()) {
-      if (potatoEntry) return [{ url: potatoEntry.url, role: 'potato' }];
-      if (lowEntry) return [{ url: lowEntry.url, role: 'low' }];
-      if (failEntry) return [{ url: failEntry.url, role: 'fail' }];
-      return [];
+    var chain = [];
+    var mode = getMode();
+
+    if (mode === MODE_POTATO) {
+      if (potatoEntry) chain.push({ url: potatoEntry.url, role: 'potato' });
+      if (lowEntry)    chain.push({ url: lowEntry.url,    role: 'low' });
+      if (failEntry)   chain.push({ url: failEntry.url,   role: 'fail' });
+      chain.push({ url: url, role: 'main' });
+    } else if (mode === MODE_LOW) {
+      if (lowEntry)    chain.push({ url: lowEntry.url,    role: 'low' });
+      if (potatoEntry) chain.push({ url: potatoEntry.url, role: 'potato' });
+      if (failEntry)   chain.push({ url: failEntry.url,   role: 'fail' });
+      chain.push({ url: url, role: 'main' });
+    } else {
+      chain.push({ url: url, role: 'main' });
+      if (failEntry)   chain.push({ url: failEntry.url,   role: 'fail' });
+      if (lowEntry)    chain.push({ url: lowEntry.url,    role: 'low' });
+      if (potatoEntry) chain.push({ url: potatoEntry.url, role: 'potato' });
     }
-    if (isLowMode()) {
-      if (lowEntry) return [{ url: lowEntry.url, role: 'low' }];
-      if (failEntry) return [{ url: failEntry.url, role: 'fail' }];
-      return [];
+
+    var seen = {};
+    var dedup = [];
+    for (var i = 0; i < chain.length; i++) {
+      if (!seen[chain[i].url]) {
+        seen[chain[i].url] = true;
+        dedup.push(chain[i]);
+      }
     }
-    // high
-    if (failEntry) return [{ url: failEntry.url, role: 'fail' }];
-    return [];
+    return dedup;
   }
 
   function getEffectiveScale(sheetDef, source) {
@@ -793,67 +800,58 @@
 
   // ===== フォールバック付きロード =====
   function loadSpriteSource(url, sheetKey) {
-    if (!isKtx2Url(url)) {
-      return loadBitmap(url).then(function (bmp) {
-        return { type: 'bitmap', data: bmp };
-      });
-    }
-
-    var candidates = buildFallbackCandidates(url, sheetKey);
-    var chain = [];
     var mode = getMode();
+    var candidates = buildFallbackCandidates(url, sheetKey);
 
-    // potato / low モードで専用フォールバックがある場合は KTX2 をスキップ
-    var canSkipKtx2 = (mode === MODE_POTATO || mode === MODE_LOW) &&
-      candidates.length > 0 &&
-      (candidates[0].role === 'potato' || candidates[0].role === 'low');
-
-    if (!canSkipKtx2) {
-      if (mode === MODE_POTATO || mode === MODE_LOW) {
-        console.warn('[xmiIOL avatar] ' + mode + ' モードですが該当 fallback なし。KTX2 を試行: ' + url);
-      }
-      chain.push({
-        label: 'KTX2',
-        loader: function () {
-          return loadKtx2BaseTexture(url).then(function (bt) {
-            return { type: 'baseTexture', data: bt, role: 'main' };
-          });
-        }
-      });
-    } else {
-      console.log('[xmiIOL avatar] ' + mode + ' モード + fallback ありのため KTX2 をスキップ: ' + url);
+    if (candidates.length === 0) {
+      return Promise.reject(new Error('利用可能な読み込み経路がありません'));
     }
 
-    candidates.forEach(function (c, i) {
-      var role = c.role;
-      chain.push({
-        label: 'fallback_' + role + '#' + (i + 1),
-        loader: function () {
-          return loadBitmap(c.url).then(function (bmp) {
-            return { type: 'bitmap', data: bmp, url: c.url, role: role };
-          });
-        }
-      });
-    });
+    var requestedRole = 'main';
+    if (mode === MODE_POTATO) requestedRole = 'potato';
+    else if (mode === MODE_LOW) requestedRole = 'low';
 
-    var idx = 0;
     var errors = [];
+    var idx = 0;
+
     return new Promise(function (resolve, reject) {
       function next() {
-        if (idx >= chain.length) {
-          reject(new Error(errors.join(' / ') || '利用可能な読み込み経路がありません'));
+        if (idx >= candidates.length) {
+          var err = new Error('全候補読込失敗 (' + errors.join(' / ') + ')');
+          err.attempts = errors.slice();
+          reject(err);
           return;
         }
-        var entry = chain[idx++];
-        entry.loader().then(function (src) {
-          if (entry.label !== 'KTX2') {
-            console.log('[xmiIOL avatar] ' + entry.label + ' で成功: ' + (src.url || url) +
-              ' (role=' + src.role + ')');
+        var c = candidates[idx++];
+        var attemptNum = idx;
+
+        console.log('[xmiIOL avatar] ' + sheetKey + ' 試行 ' + attemptNum + '/' +
+                    candidates.length + ' role=' + c.role + ' url=' + c.url);
+
+        var loader;
+        if (isKtx2Url(c.url)) {
+          loader = loadKtx2BaseTexture(c.url).then(function (bt) {
+            return { type: 'baseTexture', data: bt, url: c.url, role: c.role, requestedRole: requestedRole };
+          });
+        } else {
+          loader = loadBitmap(c.url).then(function (bmp) {
+            return { type: 'bitmap', data: bmp, url: c.url, role: c.role, requestedRole: requestedRole };
+          });
+        }
+
+        loader.then(function (src) {
+          if (src.role !== requestedRole) {
+            console.warn('[xmiIOL avatar] ' + sheetKey + ': ' + requestedRole +
+                         ' 取得できず → ' + src.role + ' で代用 (' + src.url + ')');
+          } else {
+            console.log('[xmiIOL avatar] ' + sheetKey + ': ' + src.role + ' 取得成功');
           }
           resolve(src);
         }).catch(function (err) {
-          errors.push(entry.label + '(' + (err && err.message ? err.message : err) + ')');
-          console.warn('[xmiIOL avatar] ' + entry.label + ' 失敗:', err);
+          var msg = c.role + ': ' + (err && err.message ? err.message : String(err));
+          errors.push(msg);
+          console.warn('[xmiIOL avatar] ' + sheetKey + ' role=' + c.role +
+                       ' 読込失敗: ' + (err && err.message ? err.message : err));
           next();
         });
       }
@@ -1173,7 +1171,7 @@
     } catch (e) {}
   }
 
-  // ===== dieIdle は deathMiddleLayer の内部状態として扱う =====
+  // ===== dieIdle =====
   function attachDieIdle(st, node, sources) {
     if (!sources.dieIdle || !SHEETS.dieIdle) return;
     var dieIdleDef = SHEETS.dieIdle;
@@ -1526,7 +1524,7 @@
 
   function fetchAvatarYaml(url) {
     return fetch(url).then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (!res.ok) throw new Error('HTTP ' + res.status + ' (' + url + ')');
       return res.text();
     });
   }
@@ -1572,8 +1570,6 @@
 
     var fileMap = {};
 
-    // fallback 配列は {url, role} の配列とする
-    // role: 'fail' (KTX2失敗時) / 'low' (低画質) / 'potato' (超低画質 2048)
     function collectFallbacks(prefix) {
       var out = [];
       var failUrl = profile[prefix + '_fallback_fail'];
@@ -1660,7 +1656,9 @@
   function applyAvatarProfile(profile, statusEl) {
     if (!profile || typeof profile !== 'object') return;
     currentAvatar = profile;
+
     statusEl.textContent = 'スプライトを取得中...';
+    statusEl.style.color = '#0369a1';
 
     stopInjectLoop();
     resetNameOffsets();
@@ -1669,27 +1667,80 @@
     var fileMap = buildSheetsFromProfile(profile);
     var keys = Object.keys(fileMap);
     if (keys.length === 0) {
-      statusEl.textContent = 'プロファイルに画像キーがありません';
+      statusEl.textContent = '✗ プロファイル「' + (profile.title || '') + '」に画像キーがありません';
+      statusEl.style.color = '#b91c1c';
+      console.error('[xmiIOL avatar] プロファイルに画像キーがありません:', profile);
       return;
     }
 
+    var mode = getMode();
+    console.log('[xmiIOL avatar] === 適用開始: profile="' + (profile.title || '') +
+                '" mode=' + mode + ' ===');
+
     var sources = {};
-    var failed = [];
+    var results = {};
+
     Promise.all(keys.map(function (k) {
       return loadSpriteSource(fileMap[k], k).then(function (src) {
         sources[k] = src;
-        console.log('[xmiIOL avatar] loaded ' + k + ' (type=' + src.type +
-          (src.role ? ', role=' + src.role : '') + ')');
+        results[k] = { status: 'loaded', source: src };
       }).catch(function (e) {
-        failed.push(k + ': ' + (e && e.message ? e.message : e));
+        results[k] = { status: 'failed', error: e };
       });
     })).then(function () {
-      if (failed.length > 0) {
-        statusEl.textContent = '一部読込失敗: ' + failed.join(' / ');
+      var okCount = 0, fallbackCount = 0, failCount = 0;
+      var fallbackDetails = [], failDetails = [], okDetails = [];
+
+      keys.forEach(function (k) {
+        var r = results[k];
+        if (r.status === 'failed') {
+          failCount++;
+          failDetails.push(k + ': ' + (r.error && r.error.message ? r.error.message : String(r.error)));
+        } else {
+          var src = r.source;
+          if (src.requestedRole && src.role && src.requestedRole !== src.role) {
+            fallbackCount++;
+            fallbackDetails.push(k + ': ' + src.requestedRole + '→' + src.role);
+          } else {
+            okCount++;
+            okDetails.push(k + ':' + src.role);
+          }
+        }
+      });
+
+      var title = profile.title || '';
+      var modeLabel = getMode();
+
+      if (failCount === keys.length) {
+        statusEl.textContent = '✗ プロファイル「' + title + '」適用失敗（' + modeLabel +
+                               '）: ' + failDetails.join(' / ');
+        statusEl.style.color = '#b91c1c';
+        console.error('[xmiIOL avatar] ✗ 全シート読込失敗 (profile="' + title +
+                      '", mode=' + modeLabel + ')');
+        failDetails.forEach(function (d) { console.error('[xmiIOL avatar]   失敗: ' + d); });
+      } else if (fallbackCount > 0 || failCount > 0) {
+        var parts = [];
+        if (fallbackCount > 0) parts.push('フォールバック ' + fallbackCount + '件 [' + fallbackDetails.join(', ') + ']');
+        if (failCount > 0) parts.push('失敗 ' + failCount + '件 [' + failDetails.join(', ') + ']');
+        statusEl.textContent = '⚠ プロファイル「' + title + '」（' + modeLabel + '）' + parts.join(' / ');
+        statusEl.style.color = '#b45309';
+        console.warn('[xmiIOL avatar] ⚠ プロファイル「' + title + '」mode=' + modeLabel + ' 一部問題あり');
+        if (fallbackCount > 0) {
+          fallbackDetails.forEach(function (d) { console.warn('[xmiIOL avatar]   フォールバック: ' + d); });
+        }
+        if (failCount > 0) {
+          failDetails.forEach(function (d) { console.error('[xmiIOL avatar]   失敗: ' + d); });
+        }
       } else {
-        statusEl.textContent = 'プロファイル「' + (profile.title || '') + '」を適用しました（' + getMode() + '）';
+        statusEl.textContent = 'プロファイル「' + title + '」を適用しました（' + modeLabel + '）';
+        statusEl.style.color = '#0369a1';
+        console.log('[xmiIOL avatar] ✓ プロファイル「' + title + '」適用成功 (mode=' +
+                    modeLabel + ', sheets=' + keys.length + ')');
       }
+
       window.__amiyaBitmaps = sources;
+      window.__amiyaLoadResults = results;
+
       if (Object.keys(sources).length > 0) {
         startInjectLoop(sources);
       }
@@ -1764,7 +1815,7 @@
           return fetchWithBackoff(url, opts, attempt + 1);
         });
       }
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (!res.ok) throw new Error('HTTP ' + res.status + ' (' + url + ')');
       return res;
     });
   }
@@ -1792,7 +1843,12 @@
         return x && x.url && /^https?:\/\//i.test(x.url);
       });
     }).catch(function (err) {
-      console.warn('[xmiIOL avatar] config.yaml load failed:', err);
+      console.error('[xmiIOL avatar] config.yaml load failed:', err);
+      var msg = '✗ config.yaml 取得失敗: ' + (err && err.message ? err.message : err);
+      if (statusEl) {
+        statusEl.textContent = msg;
+        statusEl.style.color = '#b91c1c';
+      }
       return [];
     });
   }
@@ -1825,6 +1881,11 @@
         return next();
       }).catch(function (err) {
         console.warn('[xmiIOL avatar] yaml load failed:', item.url, err);
+        if (statusEl) {
+          statusEl.textContent = '⚠ yaml 取得失敗: ' + item.url + ' (' +
+            (err && err.message ? err.message : err) + ')';
+          statusEl.style.color = '#b45309';
+        }
         index++;
         return next();
       });
@@ -1869,7 +1930,6 @@
   islandProfile.appendChild(statusEl);
   panel.appendChild(islandProfile);
 
-  // Visual Change ボタン
   var islandApply = makeIsland();
   var applyBtn = document.createElement('button');
   applyBtn.type = 'button';
@@ -1898,7 +1958,6 @@
   islandApply.appendChild(applyBtn);
   panel.appendChild(islandApply);
 
-  // モード変更 → 選択のみ、適用はボタン押下時
   modeSelect.addEventListener('change', function () {
     var v = modeSelect.value;
     if (VALID_MODES.indexOf(v) === -1) return;
@@ -1906,6 +1965,7 @@
     try { localStorage.setItem(MODE_OVERRIDE_KEY, modeOverride); } catch (e) {}
     console.log('[xmiIOL avatar] 画質モード: ' + modeOverride + '（Visual Change で適用）');
     statusEl.textContent = 'モード: ' + modeOverride + '（Visual Change で適用）';
+    statusEl.style.color = '#0369a1';
   });
 
   function updatePlayerNameDisplay() {
@@ -1954,6 +2014,7 @@
       return;
     }
     statusEl.textContent = 'yaml を取得中: ' + item.url;
+    statusEl.style.color = '#0369a1';
     fetchAvatarYaml(item.url).then(function (text) {
       var avatar = parseAvatarYaml(text);
       avatar.title = item.title;
@@ -1961,15 +2022,19 @@
       applyAvatarProfile(avatar, statusEl);
       try { localStorage.setItem(ACTIVE_KEY, item.url); } catch (e) {}
     }).catch(function (err) {
-      statusEl.textContent = 'yaml 取得失敗: ' + (err && err.message ? err.message : err);
+      var msg = '✗ プロファイル yaml 取得失敗: ' +
+                (err && err.message ? err.message : err);
+      statusEl.textContent = msg;
+      statusEl.style.color = '#b91c1c';
+      console.error('[xmiIOL avatar] ' + msg + ' (' + item.url + ')');
     });
   }
 
-  // プロファイル選択変更 → 選択のみ（Visual Change ボタンで適用）
   profileSelect.addEventListener('change', function () {
     var idx = parseInt(profileSelect.value, 10);
     if (isNaN(idx)) return;
     statusEl.textContent = 'プロファイル選択: ' + profiles[idx].title + '（Visual Change で適用）';
+    statusEl.style.color = '#0369a1';
   });
 
   function startInitial() {
@@ -1983,7 +2048,6 @@
       }
     }
     profileSelect.value = String(startIdx);
-    // 初回はデフォルト（最初のプロファイル + Potato モード）で自動適用
     modeOverride = MODE_POTATO;
     modeSelect.value = MODE_POTATO;
     loadProfileAt(startIdx);
@@ -2000,7 +2064,7 @@
     }
     if (window.__xmiIOLAvatarProfilesUrl) {
       return fetch(window.__xmiIOLAvatarProfilesUrl).then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
+        if (!res.ok) throw new Error('HTTP ' + res.status + ' (' + window.__xmiIOLAvatarProfilesUrl + ')');
         return res.json();
       }).then(function (arr) {
         if (Array.isArray(arr)) {
@@ -2012,7 +2076,9 @@
         startInitial();
         return profiles;
       }).catch(function (err) {
-        statusEl.textContent = 'プロファイル一覧取得失敗: ' + (err && err.message ? err.message : err);
+        statusEl.textContent = '✗ プロファイル一覧取得失敗: ' + (err && err.message ? err.message : err);
+        statusEl.style.color = '#b91c1c';
+        console.error('[xmiIOL avatar] プロファイル一覧取得失敗:', err);
         refreshProfileSelect();
         return profiles;
       });
@@ -2088,13 +2154,10 @@
     }
   };
 
-  // ===================================================================
-  // ===== Debug Port (console only) ================================
-  // ===================================================================
+  // ===== Debug Port =====
   window.__xmiIOLAvatarDebug = {
-    version: '1.1.0',
+    version: '1.2.0',
 
-    // ---- 状態ゲッター ----
     getSHEETS: function () { return SHEETS; },
     getSHEET_OFFSETS: function () { return SHEET_OFFSETS; },
     getCurrentAvatar: function () { return currentAvatar; },
@@ -2110,7 +2173,6 @@
     isHighMode: isHighMode,
     isKtx2Url: isKtx2Url,
 
-    // ---- 関数エクスポート ----
     buildFallbackCandidates: buildFallbackCandidates,
     buildSheetsFromProfile: buildSheetsFromProfile,
     parseAvatarYaml: parseAvatarYaml,
@@ -2119,7 +2181,6 @@
     loadProfiles: loadProfiles,
     resolveUrl: resolveUrl,
 
-    // ---- 1. 全状態をダンプ ----
     dump: function () {
       var out = {
         mode: getMode(),
@@ -2130,8 +2191,6 @@
         NAME_OFFSET_Y: NAME_OFFSET_Y,
         currentAvatar_title: currentAvatar && currentAvatar.title,
         currentAvatar_url: currentAvatar && currentAvatar.url,
-        currentAvatar_keys: currentAvatar ? Object.keys(currentAvatar) : null,
-        currentAvatar: currentAvatar,
         loadedProfiles_count: (window.__xmiIOLAvatarLoadedProfiles || []).length,
         sources_loaded: window.__amiyaBitmaps ? Object.keys(window.__amiyaBitmaps) : null,
         injectState: injectState ? {
@@ -2157,88 +2216,49 @@
       return out;
     },
 
-    // ---- 2. die_idle の集中診断 ----
     testDieIdle: function () {
       console.log('%c===== die_idle diagnosis =====', 'color:#0369a1;font-weight:bold');
       console.log('[dbg] mode:', getMode());
       console.log('[dbg] SHEETS keys:', Object.keys(SHEETS));
       console.log('[dbg] SHEETS.dieIdle:', SHEETS.dieIdle);
-      console.log('[dbg] SHEETS.dieIdle?.fallbacks:', SHEETS.dieIdle && SHEETS.dieIdle.fallbacks);
-      console.log('[dbg] DIE_IDLE:', DIE_IDLE);
-      console.log('[dbg] currentAvatar:', currentAvatar);
-      if (currentAvatar) {
-        console.log('[dbg] profile.die_idle:', currentAvatar.die_idle);
-        console.log('[dbg] profile.die_idle_fallback_potato:', currentAvatar.die_idle_fallback_potato);
-        console.log('[dbg] profile.die_idle_fallback_low:', currentAvatar.die_idle_fallback_low);
-        console.log('[dbg] profile.die_idle_fallback_fail:', currentAvatar.die_idle_fallback_fail);
-        console.log('[dbg] profile.die_idle_Scale_potato:', currentAvatar.die_idle_Scale_potato);
-      }
       if (SHEETS.dieIdle) {
-        var c = buildFallbackCandidates(SHEETS.dieIdle.file, 'dieIdle');
-        console.log('[dbg] buildFallbackCandidates(dieIdle) =', c);
-      } else {
-        console.log('[dbg] SHEETS.dieIdle が存在しない');
+        var c = buildFallbackCandidates(resolveUrl(SHEETS.dieIdle.file), 'dieIdle');
+        console.log('[dbg] chain:', c);
       }
       if (window.__amiyaBitmaps) {
-        console.log('[dbg] loaded sources:', Object.keys(window.__amiyaBitmaps));
-        console.log('[dbg] dieIdle source:', window.__amiyaBitmaps.dieIdle);
+        console.log('[dbg] loaded:', window.__amiyaBitmaps.dieIdle);
       }
-      return {
-        mode: getMode(),
-        sheetKeys: Object.keys(SHEETS),
-        hasDieIdleSheet: !!SHEETS.dieIdle,
-        dieIdleFallbacks: SHEETS.dieIdle && SHEETS.dieIdle.fallbacks,
-        profileHasDieIdle: !!(currentAvatar && currentAvatar.die_idle),
-        profileHasDieIdleFallbackPotato: !!(currentAvatar && currentAvatar.die_idle_fallback_potato),
-        profileHasDieIdleFallbackLow: !!(currentAvatar && currentAvatar.die_idle_fallback_low),
-        profileHasDieIdleFallbackFail: !!(currentAvatar && currentAvatar.die_idle_fallback_fail)
-      };
     },
 
-    // ---- 3. 全シートを表形式で一覧 ----
     testAllSheets: function () {
       var results = {};
       for (var k in SHEETS) {
         if (!SHEETS.hasOwnProperty(k)) continue;
-        var c = buildFallbackCandidates(SHEETS[k].file, k);
+        var resolvedUrl = resolveUrl(SHEETS[k].file);
+        var c = buildFallbackCandidates(resolvedUrl, k);
         results[k] = {
           file: SHEETS[k].file,
+          resolvedUrl: resolvedUrl,
           frames: SHEETS[k].frames,
-          fallbacksLen: Array.isArray(SHEETS[k].fallbacks) ? SHEETS[k].fallbacks.length : 0,
-          candidates: c,
+          chain: c,
           loaded: !!(window.__amiyaBitmaps && window.__amiyaBitmaps[k]),
-          loadedType: window.__amiyaBitmaps && window.__amiyaBitmaps[k] ? window.__amiyaBitmaps[k].type : null,
-          loadedRole: window.__amiyaBitmaps && window.__amiyaBitmaps[k] ? window.__amiyaBitmaps[k].role : null
+          loadedRole: window.__amiyaBitmaps && window.__amiyaBitmaps[k] ? window.__amiyaBitmaps[k].role : null,
+          requestedRole: window.__amiyaBitmaps && window.__amiyaBitmaps[k] ? window.__amiyaBitmaps[k].requestedRole : null
         };
       }
       console.table(results);
       return results;
     },
 
-    // ---- 4. profile から SHEETS を再構築して確認 ----
     testBuildSheets: function (profile) {
       if (!profile) profile = currentAvatar;
       if (!profile) { console.warn('[dbg] no profile'); return null; }
       var fileMap = buildSheetsFromProfile(profile);
-      var out = {
-        fileMapKeys: Object.keys(fileMap),
-        fileMap: fileMap,
-        SHEETSKeys: Object.keys(SHEETS),
-        SHEETS_dieIdle: SHEETS.dieIdle
-      };
-      console.log('[dbg] buildSheetsFromProfile result:', out);
-      return out;
+      console.log('[dbg] fileMap:', fileMap);
+      console.log('[dbg] SHEETS:', SHEETS);
+      return { fileMap: fileMap, SHEETS: SHEETS };
     },
 
-    // ---- 5. YAML テキストをパースして検証 ----
-    parseYamlTest: function (text) {
-      var parsed = parseAvatarYaml(text);
-      console.log('[dbg] parsed:', parsed);
-      console.log('[dbg] keys:', Object.keys(parsed));
-      return parsed;
-    },
-
-    // ---- 6. 現在の avatar を no-store で再取得・再適用 ----
     reapplyWithNoCache: function () {
       if (!currentAvatar || !currentAvatar.url) {
         console.warn('[dbg] currentAvatar.url is null');
@@ -2251,14 +2271,12 @@
         delete window.__xmiIOLAvatarLoadedProfiles;
       }
       return fetch(avatarUrl, { cache: 'no-store' }).then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
+        if (!r.ok) throw new Error('HTTP ' + r.status + ' (' + avatarUrl + ')');
         return r.text();
       }).then(function (text) {
         var fresh = parseAvatarYaml(text);
         fresh.title = title;
         fresh.url = avatarUrl;
-        console.log('[dbg] fresh profile:', fresh);
-        console.log('[dbg] fresh keys:', Object.keys(fresh));
         applyAvatarProfile(fresh, statusEl);
         return fresh;
       }).catch(function (e) {
@@ -2267,7 +2285,6 @@
       });
     },
 
-    // ---- 7. 全プロファイルキャッシュを消して最初からやり直す ----
     reloadEverything: function () {
       console.log('[dbg] clearing caches and reloading everything...');
       try {
@@ -2279,7 +2296,6 @@
       return loadProfiles();
     },
 
-    // ---- 8. URL を直接 fetch して状態確認 ----
     testFetch: function (url) {
       return fetch(url, { cache: 'no-store' }).then(function (r) {
         console.log('[dbg] fetch', url, '→', r.status,
@@ -2291,18 +2307,14 @@
       });
     },
 
-    // ---- 9. 手動で profile を適用（任意の profile object）----
     applyProfileManual: function (profile) {
       if (!profile) { console.warn('[dbg] no profile'); return; }
-      console.log('[dbg] applying profile manually:', profile);
       applyAvatarProfile(profile, statusEl);
     }
   };
 
-  // エイリアス
   window.__xmiIOLAvatar.debug = window.__xmiIOLAvatarDebug;
 
-  // 既存ポートにも SHEETS ゲッターを生やす
   try {
     Object.defineProperty(window.__xmiIOLAvatar, 'SHEETS', {
       configurable: true,
@@ -2319,8 +2331,6 @@
   } catch (e) {}
 
   console.log('%c[xmiIOL avatar] Debug port ready.', 'color:#0369a1;font-weight:bold');
-  console.log('%c  Try: __xmiIOLAvatarDebug.testDieIdle()', 'color:#0369a1');
-  console.log('%c       __xmiIOLAvatarDebug.testAllSheets()', 'color:#0369a1');
+  console.log('%c  Try: __xmiIOLAvatarDebug.testAllSheets()', 'color:#0369a1');
   console.log('%c       __xmiIOLAvatarDebug.dump()', 'color:#0369a1');
-  console.log('%c       __xmiIOLAvatarDebug.reapplyWithNoCache()', 'color:#0369a1');
 })();

@@ -15,7 +15,10 @@
   var ANIM_KEY = '__xmiIOLNameOverrideAnim';
   var MARK_ATTR = 'data-xmi-name-override';
   var SPLIT_ATTR = 'data-xmi-char-split';
+  var CHAR_STATE_ATTR = 'data-xmi-char-state';
   var ANIM_STYLE_ID = 'xmiIOLNameAnimStyle';
+  var FONT_STYLE_ID = 'xmiIOLFontForceStyle';
+  var POINTER_VAR_STYLE_ID = 'xmiIOLPointerVars';
   var ANIM_PROFILE_URL = 'https://shieldwillow.github.io/SWs-Client-js/xmi-iol/Name_AnimProfile.yaml';
 
   var intervalId = null;
@@ -31,28 +34,97 @@
   var currentAnimProfileLabel = '';
   var currentAnimVars = {};
   var currentPixiTint = null;
+  var currentPixiScale = null;
   var currentAnimSplit = false;
+  var currentSplitOpts = {};
   var cachedAnimCfg = null;
 
-  // ---- フォント ----
+  var CLICK_COUNT = 0;
+  var pointerTracking = false;
+  var pointerRaf = null;
+  var pointerPos = { x: 0, y: 0 };
+  var charRects = [];
+  var charAnimHandlers = [];
+  var textSequenceTimer = null;
+  var externalDataTimer = null;
+  var audioAnalyser = null;
+
+  // ===== フォント強化 =====
   function ensureGoogleFont(family) {
     if (!family) return;
     var cleanName = String(family).trim().replace(/^["']|["']$/g, '');
     if (!cleanName) return;
+
+    if (!document.getElementById('xmiIOLFontPreconnect')) {
+      var pc1 = document.createElement('link');
+      pc1.id = 'xmiIOLFontPreconnect';
+      pc1.rel = 'preconnect';
+      pc1.href = 'https://fonts.googleapis.com';
+      document.head.appendChild(pc1);
+      var pc2 = document.createElement('link');
+      pc2.rel = 'preconnect';
+      pc2.href = 'https://fonts.gstatic.com';
+      pc2.crossOrigin = 'anonymous';
+      document.head.appendChild(pc2);
+    }
+
     var id = 'xmiIOLFont_' + cleanName.replace(/[^a-zA-Z0-9]/g, '_');
-    if (document.getElementById(id)) return;
-    var link = document.createElement('link');
-    link.id = id;
-    link.rel = 'stylesheet';
-    link.href = 'https://fonts.googleapis.com/css2?family=' +
-      cleanName.replace(/\s+/g, '+') + '&display=swap';
-    document.head.appendChild(link);
+    if (!document.getElementById(id)) {
+      var link = document.createElement('link');
+      link.id = id;
+      link.rel = 'stylesheet';
+      link.href = 'https://fonts.googleapis.com/css2?family=' +
+        cleanName.replace(/\s+/g, '+') + '&display=swap';
+      document.head.appendChild(link);
+    }
+
+    setForcedFont(cleanName);
   }
 
   function ensureDefaultFont() {
     ensureGoogleFont('Zen Kurenaido');
   }
   ensureDefaultFont();
+
+  function ensureFontForceStyle() {
+    var st = document.getElementById(FONT_STYLE_ID);
+    if (!st) {
+      st = document.createElement('style');
+      st.id = FONT_STYLE_ID;
+      document.head.insertBefore(st, document.head.firstChild);
+    }
+    return st;
+  }
+
+  function buildFontForceCss(family) {
+    if (!family) return '';
+    var f = String(family).trim().replace(/^["']|["']$/g, '');
+    if (!f) return '';
+    var sel = [
+      '[data-functional-selector="nickname"]',
+      '[data-functional-selector="nickname"] *',
+      '[class*="shadow-text__HiddenText"]',
+      '[class*="shadow-text__Shadow"]',
+      '[class*="shadow-text__Text"]',
+      '.xmi-char'
+    ].join(',');
+    return sel + '{font-family:"' + f + '",system-ui,sans-serif !important;}';
+  }
+
+  function setForcedFont(family) {
+    var st = ensureFontForceStyle();
+    st.textContent = buildFontForceCss(family);
+  }
+
+  function reinforceFontAfterLoad(family) {
+    if (!family) return;
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () {
+        setForcedFont(family);
+        withApplyGuard(function () { syncShadowText(); });
+      });
+    }
+  }
 
   function loadDisplayName() {
     try {
@@ -198,22 +270,152 @@
     return root || null;
   }
 
-  function splitChars(el) {
+  function cleanupCharHandlers(root) {
+    for (var i = charAnimHandlers.length - 1; i >= 0; i--) {
+      var h = charAnimHandlers[i];
+      if (!root || root.contains(h.el)) {
+        try { h.el.removeEventListener(h.type, h.fn); } catch (e) {}
+        charAnimHandlers.splice(i, 1);
+      }
+    }
+  }
+
+  function splitChars(el, opts) {
     if (!el) return;
     if (el.getAttribute(SPLIT_ATTR) === '1') return;
+    opts = opts || {};
     var text = normalizeText(el);
     if (!text) return;
+
+    cleanupCharHandlers(el);
     while (el.firstChild) el.removeChild(el.firstChild);
+
     for (var i = 0; i < text.length; i++) {
       var ch = text[i];
-      if (ch === ' ') { el.appendChild(document.createTextNode(' ')); continue; }
+      var isSpace = (ch === ' ' || ch === '\u3000');
+
       var span = document.createElement('span');
-      span.className = 'xmi-char';
-      span.textContent = ch;
+      span.className = 'xmi-char' + (isSpace ? ' xmi-space' : '');
+      span.setAttribute('data-xmi-char-index', String(i));
+      span.setAttribute('data-xmi-char-rand', '1');
+
+      var rnd = {
+        dur: (0.6 + Math.random() * 2.4).toFixed(3),
+        delay: (Math.random() * 1.5).toFixed(3),
+        amp: (0.5 + Math.random() * 2.5).toFixed(3),
+        hue: Math.floor(Math.random() * 360),
+        dir: (Math.random() < 0.5 ? -1 : 1),
+        glow: (0.4 + Math.random() * 0.8).toFixed(3),
+        rot: (Math.random() * 30 - 15).toFixed(2),
+        scale: (0.85 + Math.random() * 0.4).toFixed(3)
+      };
+      span.style.setProperty('--xmi-char-dur', rnd.dur + 's');
+      span.style.setProperty('--xmi-char-delay', rnd.delay + 's');
+      span.style.setProperty('--xmi-char-amp', rnd.amp);
+      span.style.setProperty('--xmi-char-hue', String(rnd.hue));
+      span.style.setProperty('--xmi-char-dir', String(rnd.dir));
+      span.style.setProperty('--xmi-char-glow', rnd.glow);
+      span.style.setProperty('--xmi-char-rot', rnd.rot + 'deg');
+      span.style.setProperty('--xmi-char-scale', rnd.scale);
       span.style.setProperty('--xmi-char-index', String(i));
+
+      var inner = document.createElement('span');
+      inner.className = 'xmi-char__inner';
+
+      if (isSpace) {
+        inner.textContent = ch;
+      } else if (opts.svgPerChar) {
+        var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', 'xmi-char__svg');
+        svg.setAttribute('viewBox', '0 0 1 1');
+        svg.setAttribute('preserveAspectRatio', 'none');
+        var txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        txt.setAttribute('x', '0.5');
+        txt.setAttribute('y', '0.85');
+        txt.setAttribute('text-anchor', 'middle');
+        txt.setAttribute('font-size', '1');
+        txt.textContent = ch;
+        svg.appendChild(txt);
+        inner.appendChild(svg);
+      } else if (opts.imgPerChar && opts.charImages && opts.charImages[i]) {
+        var img = document.createElement('img');
+        img.src = opts.charImages[i];
+        img.alt = ch;
+        img.className = 'xmi-char__img';
+        inner.appendChild(img);
+      } else {
+        inner.textContent = ch;
+      }
+
+      if (opts.charTitles && opts.charTitles[i]) {
+        span.title = String(opts.charTitles[i]);
+      }
+
+      if (opts.charLinks && opts.charLinks[i]) {
+        var a = document.createElement('a');
+        a.href = String(opts.charLinks[i]);
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.style.textDecoration = 'none';
+        a.style.color = 'inherit';
+        a.appendChild(inner);
+        span.appendChild(a);
+      } else {
+        span.appendChild(inner);
+      }
+
+      if (opts.charClick) {
+        (function (s) {
+          var handler = function (ev) {
+            ev.stopPropagation();
+            var cur = s.getAttribute(CHAR_STATE_ATTR) || 'idle';
+            var next = (cur === 'idle') ? 'active' : (cur === 'active' ? 'done' : 'idle');
+            s.setAttribute(CHAR_STATE_ATTR, next);
+            CLICK_COUNT++;
+            document.documentElement.style.setProperty('--xmi-click-count', String(CLICK_COUNT));
+          };
+          s.addEventListener('click', handler);
+          charAnimHandlers.push({ el: s, type: 'click', fn: handler });
+        })(span);
+      }
+
+      (function (s) {
+        var handler = function () {
+          var cur = s.getAttribute(CHAR_STATE_ATTR) || 'idle';
+          s.setAttribute(CHAR_STATE_ATTR, cur === 'idle' ? 'running' : 'idle');
+        };
+        s.addEventListener('animationiteration', handler);
+        charAnimHandlers.push({ el: s, type: 'animationiteration', fn: handler });
+      })(span);
+
       el.appendChild(span);
     }
     el.setAttribute(SPLIT_ATTR, '1');
+    measureCharLayout(el);
+  }
+
+  function measureCharLayout(container) {
+    var chars = container.querySelectorAll('.xmi-char');
+    charRects = [];
+    for (var i = 0; i < chars.length; i++) {
+      var r = chars[i].getBoundingClientRect();
+      charRects.push({ el: chars[i], x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height });
+      chars[i].style.setProperty('--xmi-char-x', r.left.toFixed(1) + 'px');
+      chars[i].style.setProperty('--xmi-char-y', r.top.toFixed(1) + 'px');
+      chars[i].style.setProperty('--xmi-char-w', r.width.toFixed(1) + 'px');
+      chars[i].style.setProperty('--xmi-char-h', r.height.toFixed(1) + 'px');
+    }
+    for (var j = 0; j < charRects.length - 1; j++) {
+      var gap = charRects[j + 1].x - charRects[j].x;
+      charRects[j].el.style.setProperty('--xmi-char-gap', gap.toFixed(1) + 'px');
+    }
+    var lineMap = {};
+    var lineIdx = 0;
+    for (var k = 0; k < charRects.length; k++) {
+      var yKey = Math.round(charRects[k].y / 4) * 4;
+      if (lineMap[yKey] === undefined) lineMap[yKey] = lineIdx++;
+      charRects[k].el.style.setProperty('--xmi-char-line', String(lineMap[yKey]));
+    }
   }
 
   function unsplitChars() {
@@ -225,6 +427,301 @@
       el.textContent = txt;
       el.removeAttribute(SPLIT_ATTR);
     }
+  }
+
+  function ensurePointerVarsStyle() {
+    var st = document.getElementById(POINTER_VAR_STYLE_ID);
+    if (!st) {
+      st = document.createElement('style');
+      st.id = POINTER_VAR_STYLE_ID;
+      document.head.appendChild(st);
+    }
+    return st;
+  }
+
+  function onPointerMove(ev) {
+    pointerPos.x = ev.clientX;
+    pointerPos.y = ev.clientY;
+    if (pointerRaf) return;
+    pointerRaf = requestAnimationFrame(function () {
+      pointerRaf = null;
+      var rootStyle = document.documentElement.style;
+      rootStyle.setProperty('--xmi-mx', pointerPos.x.toFixed(1) + 'px');
+      rootStyle.setProperty('--xmi-my', pointerPos.y.toFixed(1) + 'px');
+      for (var i = 0; i < charRects.length; i++) {
+        var c = charRects[i];
+        var dx = pointerPos.x - c.x;
+        var dy = pointerPos.y - c.y;
+        var dist = Math.sqrt(dx * dx + dy * dy);
+        c.el.style.setProperty('--xmi-char-dist', dist.toFixed(1) + 'px');
+        c.el.style.setProperty('--xmi-char-dx', dx.toFixed(1) + 'px');
+        c.el.style.setProperty('--xmi-char-dy', dy.toFixed(1) + 'px');
+      }
+    });
+  }
+
+  function startPointerTracking() {
+    if (pointerTracking) return;
+    pointerTracking = true;
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+  }
+  function stopPointerTracking() {
+    if (!pointerTracking) return;
+    pointerTracking = false;
+    window.removeEventListener('pointermove', onPointerMove);
+    if (pointerRaf) { cancelAnimationFrame(pointerRaf); pointerRaf = null; }
+  }
+
+  function startExternalData(url, varPrefix) {
+    stopExternalData();
+    if (!url) return;
+    var fetchOnce = function () {
+      fetch(url, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (data) {
+        var rootStyle = document.documentElement.style;
+        if (data && typeof data === 'object') {
+          Object.keys(data).forEach(function (k) {
+            var v = data[k];
+            if (typeof v === 'number' || typeof v === 'string') {
+              rootStyle.setProperty('--xmi-ext-' + (varPrefix ? varPrefix + '-' : '') + k, String(v));
+            }
+          });
+        }
+      }).catch(function () {});
+    };
+    fetchOnce();
+    externalDataTimer = setInterval(fetchOnce, 5000);
+  }
+  function stopExternalData() {
+    if (externalDataTimer) { clearInterval(externalDataTimer); externalDataTimer = null; }
+  }
+
+  function startTextSequence(seq, intervalMs) {
+    stopTextSequence();
+    if (!Array.isArray(seq) || seq.length === 0) return;
+    var idx = 0;
+    textSequenceTimer = setInterval(function () {
+      DISPLAY_NAME = String(seq[idx % seq.length]);
+      idx++;
+      withApplyGuard(function () { syncShadowText(); });
+      updateInfo();
+    }, intervalMs || 2000);
+  }
+  function stopTextSequence() {
+    if (textSequenceTimer) { clearInterval(textSequenceTimer); textSequenceTimer = null; }
+  }
+
+  function isInTimeRange(range) {
+    if (!range) return true;
+    var ranges = Array.isArray(range) ? range : [range];
+    var now = new Date();
+    var mins = now.getHours() * 60 + now.getMinutes();
+    for (var i = 0; i < ranges.length; i++) {
+      var m = String(ranges[i]).match(/^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/);
+      if (!m) continue;
+      var start = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+      var end = parseInt(m[3], 10) * 60 + parseInt(m[4], 10);
+      if (start <= end) { if (mins >= start && mins <= end) return true; }
+      else { if (mins >= start || mins <= end) return true; }
+    }
+    return false;
+  }
+
+  function tryAttachAudio() {
+    if (!window.__xmiIOLAudio || !window.__xmiIOLAudio.context) return;
+    try {
+      var ctx = window.__xmiIOLAudio.context;
+      var src = window.__xmiIOLAudio.source;
+      if (!src) return;
+      audioAnalyser = ctx.createAnalyser();
+      audioAnalyser.fftSize = 256;
+      src.connect(audioAnalyser);
+      var data = new Uint8Array(audioAnalyser.frequencyBinCount);
+      setInterval(function () {
+        audioAnalyser.getByteFrequencyData(data);
+        var sum = 0;
+        for (var i = 0; i < data.length; i++) sum += data[i];
+        var avg = sum / data.length / 255;
+        document.documentElement.style.setProperty('--xmi-audio-level', avg.toFixed(3));
+        document.documentElement.style.setProperty('--xmi-audio-beat', avg > 0.55 ? '1' : '0');
+      }, 50);
+    } catch (e) {}
+  }
+
+  // ===== PixiJS介入ユーティリティ（Avatar Visualから移植・オフセット除外） =====
+  function pixiWalk(node, fn) {
+    if (!node) return null;
+    try { if (fn(node)) return node; } catch (e) {}
+    if (node.children) {
+      for (var i = 0; i < node.children.length; i++) {
+        var r = pixiWalk(node.children[i], fn);
+        if (r) return r;
+      }
+    }
+    return null;
+  }
+
+  function pixiIsAlive(node) {
+    try { return !!(node && node.transform && node.parent && !node._destroyed); }
+    catch (e) { return false; }
+  }
+
+  function pixiIsInContainer(node, container) {
+    if (!node || !container) return false;
+    var p = node, depth = 0;
+    while (p && depth < 100) {
+      if (p === container) return true;
+      p = p.parent;
+      depth++;
+    }
+    return false;
+  }
+
+  function pixiEnsureTextureHooked(node) {
+    try {
+      var desc = Object.getOwnPropertyDescriptor(node, 'texture');
+      if (desc && desc.set && desc.set.__xmiHooked) return;
+    } catch (e) {}
+    try {
+      var proto = Object.getPrototypeOf(node);
+      var texDesc = null;
+      while (proto) {
+        var d = Object.getOwnPropertyDescriptor(proto, 'texture');
+        if (d && d.set) { texDesc = d; break; }
+        proto = Object.getPrototypeOf(proto);
+      }
+      if (texDesc && texDesc.set) {
+        if (!node.__xmiOrigTexSet) node.__xmiOrigTexSet = texDesc.set;
+        var hooked = function (v) {};
+        hooked.__xmiHooked = true;
+        Object.defineProperty(node, 'texture', {
+          configurable: true,
+          get: function () { return this._texture; },
+          set: hooked
+        });
+      }
+    } catch (e) {}
+  }
+
+  function pixiIsScaleHookAlive(node) {
+    if (!node || !node.__xmiScaleHooked) return false;
+    try {
+      var d = Object.getOwnPropertyDescriptor(node, 'scale');
+      return !!(d && typeof d.get === 'function');
+    } catch (e) { return false; }
+  }
+
+  function pixiApplyScale(node, scale) {
+    if (!node || !node.scale) return;
+    if (typeof scale !== 'number' || !isFinite(scale) || scale <= 0) scale = 1.0;
+
+    if (node.__xmiScaleHooked && !pixiIsScaleHookAlive(node)) {
+      node.__xmiScaleHooked = false;
+      node.__xmiScaleOrig = null;
+    }
+    if (node.__xmiScaleHooked && node.__xmiScaleOrig) {
+      node.__xmiScaleMul = scale;
+      try {
+        var orig = node.__xmiScaleOrig;
+        var sxs = orig.x < 0 ? -1 : 1;
+        var sys = orig.y < 0 ? -1 : 1;
+        if (Math.abs(orig.x) !== scale) orig.x = sxs * scale;
+        if (Math.abs(orig.y) !== scale) orig.y = sys * scale;
+      } catch (e) {}
+      return;
+    }
+    try {
+      var origScale = node.scale;
+      if (!origScale) return;
+      node.__xmiScaleOrig = origScale;
+      node.__xmiScaleMul = scale;
+      node.__xmiScaleHooked = true;
+      node.__xmiScaleApplied = true;
+
+      var proxy;
+      if (typeof Proxy === 'function') {
+        proxy = new Proxy(origScale, {
+          set: function (target, prop, value) {
+            if (prop === 'x') {
+              var sign = (typeof value === 'number' && value < 0) ? -1 : 1;
+              try { target.x = sign * node.__xmiScaleMul; } catch (e) {}
+              return true;
+            }
+            if (prop === 'y') {
+              var sign = (typeof value === 'number' && value < 0) ? -1 : 1;
+              try { target.y = sign * node.__xmiScaleMul; } catch (e) {}
+              return true;
+            }
+            try { target[prop] = value; } catch (e) {}
+            return true;
+          },
+          get: function (target, prop) {
+            if (prop === 'set') {
+              return function (x, y) {
+                var sx = (typeof x === 'number' && x < 0) ? -1 : 1;
+                var sy = (typeof y === 'number' && y < 0) ? -1 : 1;
+                try {
+                  target.x = sx * node.__xmiScaleMul;
+                  target.y = sy * node.__xmiScaleMul;
+                } catch (e) {}
+              };
+            }
+            return target[prop];
+          }
+        });
+      } else {
+        proxy = origScale;
+      }
+      Object.defineProperty(node, 'scale', {
+        configurable: true,
+        get: function () { return proxy; },
+        set: function (v) {
+          try {
+            if (v && typeof v === 'object' && typeof v.x === 'number' && typeof v.y === 'number') {
+              var sx = (v.x < 0) ? -1 : 1;
+              var sy = (v.y < 0) ? -1 : 1;
+              origScale.x = sx * node.__xmiScaleMul;
+              origScale.y = sy * node.__xmiScaleMul;
+            }
+          } catch (e) {}
+        }
+      });
+      var initSx = origScale.x < 0 ? -1 : 1;
+      var initSy = origScale.y < 0 ? -1 : 1;
+      origScale.x = initSx * scale;
+      origScale.y = initSy * scale;
+    } catch (e) {}
+  }
+
+  function pixiEnforceScale(node, scale) {
+    if (!node || !node.__xmiScaleOrig) return;
+    if (typeof scale !== 'number' || !isFinite(scale) || scale <= 0) return;
+    try {
+      var orig = node.__xmiScaleOrig;
+      var curX = orig.x, curY = orig.y;
+      var wantX = (curX < 0 ? -1 : 1) * scale;
+      var wantY = (curY < 0 ? -1 : 1) * scale;
+      if (Math.abs(curX - wantX) > 0.001) { orig.x = wantX; node._transformID = -1; }
+      if (Math.abs(curY - wantY) > 0.001) { orig.y = wantY; node._transformID = -1; }
+    } catch (e) {}
+  }
+
+  function pixiRefreshNode(node, tint) {
+    if (!node) return;
+    try {
+      if (node.__xmiOrigTexSet && node._texture) {
+        node.__xmiOrigTexSet.call(node, node._texture);
+      }
+      node._textureID = -1;
+      node._textureTrimmedID = -1;
+      node._transformID = -1;
+      node._updateID = (node._updateID || 0) + 1;
+      if (typeof node.updateUvs === 'function') { try { node.updateUvs(); } catch (e) {} }
+      if (typeof node.calculateVertices === 'function') { try { node.calculateVertices(); } catch (e) {} }
+      if (typeof node.updateText === 'function') { try { node.updateText(); } catch (e) {} }
+      if (tint !== null && node.style) {
+        try { node.style.fill = tint; } catch (e) {}
+      }
+    } catch (e) {}
   }
 
   function syncShadowText() {
@@ -244,12 +741,12 @@
           for (var c = 0; c < parts.text.length; c++) applyNameToEl(parts.text[c]);
         }
         if (needSplit) {
-          for (var d = 0; d < parts.shadow.length; d++) splitChars(parts.shadow[d]);
-          for (var e = 0; e < parts.text.length; e++) splitChars(parts.text[e]);
+          for (var d = 0; d < parts.shadow.length; d++) splitChars(parts.shadow[d], currentSplitOpts);
+          for (var e = 0; e < parts.text.length; e++) splitChars(parts.text[e], currentSplitOpts);
         }
       } else {
         if (namesReady) applyNameToEl(nick);
-        if (needSplit) splitChars(nick);
+        if (needSplit) splitChars(nick, currentSplitOpts);
       }
     }
 
@@ -272,11 +769,14 @@
           node.__xmiNameOverride = true;
         }
         if (node.__xmiNameOverride) {
-          if (node._textureID !== undefined) node._textureID = -1;
-          if (node._transformID !== undefined) node._transformID = -1;
-          if (node.dirty !== undefined) node.dirty = true;
-          if (typeof node.updateText === 'function') { try { node.updateText(); } catch (e) {} }
-          if (currentPixiTint !== null && node.style) { try { node.style.fill = currentPixiTint; } catch (e) {} }
+          if (pixiIsAlive(node)) {
+            pixiEnsureTextureHooked(node);
+            if (currentPixiScale !== null) {
+              pixiApplyScale(node, currentPixiScale);
+              pixiEnforceScale(node, currentPixiScale);
+            }
+            pixiRefreshNode(node, currentPixiTint);
+          }
         }
       }
       if (node.children && Array.isArray(node.children)) {
@@ -288,6 +788,7 @@
   function revertAll() {
     if (!ORIGINAL_NAME) return;
     unsplitChars();
+    cleanupCharHandlers();
     var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
     for (var i = 0; i < nickEls.length; i++) {
       var nick = nickEls[i];
@@ -313,6 +814,23 @@
           if (node.dirty !== undefined) node.dirty = true;
           if (typeof node.updateText === 'function') { try { node.updateText(); } catch (e) {} }
           if (node.style) { try { node.style.fill = ''; } catch (e) {} }
+          if (node.__xmiScaleHooked && node.__xmiScaleOrig) {
+            try {
+              node.__xmiScaleOrig.x = (node.__xmiScaleOrig.x < 0 ? -1 : 1) * 1.0;
+              node.__xmiScaleOrig.y = (node.__xmiScaleOrig.y < 0 ? -1 : 1) * 1.0;
+              node.__xmiScaleMul = 1.0;
+            } catch (e) {}
+          }
+          if (node.__xmiOrigTexSet) {
+            try {
+              Object.defineProperty(node, 'texture', {
+                configurable: true,
+                get: function () { return this._texture; },
+                set: node.__xmiOrigTexSet
+              });
+            } catch (e) {}
+            node.__xmiOrigTexSet = null;
+          }
         }
         if (node.children && Array.isArray(node.children)) {
           for (var k = 0; k < node.children.length; k++) traverseAndRevert(node.children[k]);
@@ -353,7 +871,8 @@
       .replace(/\[data-xmi-name-part="hidden"\]\s+\.xmi-char/g, '.xmi-char');
   }
 
-  function applyAnimCss(css, profileKey, profileLabel, vars, pixiTint, split) {
+  function applyAnimCss(css, profileKey, profileLabel, vars, pixiTint, split, opts) {
+    opts = opts || {};
     var wasSplit = currentAnimSplit;
     var willSplit = split === true;
     currentAnimCss = normalizeAnimCss(css) || '';
@@ -361,13 +880,34 @@
     currentAnimProfileLabel = profileLabel || profileKey || '';
     currentAnimVars = vars || {};
     currentPixiTint = (pixiTint !== undefined && pixiTint !== null && pixiTint !== '') ? pixiTint : null;
+    currentPixiScale = (opts.pixiScale !== undefined && opts.pixiScale !== null && opts.pixiScale !== '') ? Number(opts.pixiScale) : null;
     currentAnimSplit = willSplit;
+    currentSplitOpts = opts;
+
     var st = ensureAnimStyle();
     st.textContent = buildVarsCss(currentAnimVars) + '\n' + currentAnimCss;
+
+    if (opts.font) {
+      ensureGoogleFont(opts.font);
+      reinforceFontAfterLoad(opts.font);
+    }
+
     withApplyGuard(function () {
-      if (wasSplit && !willSplit) unsplitChars();
+      if (wasSplit && !willSplit) { unsplitChars(); cleanupCharHandlers(); }
       syncShadowText();
+      if (willSplit) {
+        var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
+        for (var i = 0; i < nickEls.length; i++) {
+          var root = findShadowRoot(nickEls[i]) || nickEls[i];
+          measureCharLayout(root);
+        }
+      }
     });
+
+    if (opts.pointerTrack) startPointerTracking(); else stopPointerTracking();
+    if (opts.externalUrl) startExternalData(opts.externalUrl, opts.externalPrefix); else stopExternalData();
+    if (opts.textSequence) startTextSequence(opts.textSequence, opts.textSequenceInterval); else stopTextSequence();
+    if (opts.audioSync) tryAttachAudio();
   }
 
   function clearAnimCss() {
@@ -376,10 +916,17 @@
     currentAnimProfileLabel = '';
     currentAnimVars = {};
     currentPixiTint = null;
+    currentPixiScale = null;
     currentAnimSplit = false;
+    currentSplitOpts = {};
+    stopPointerTracking();
+    stopExternalData();
+    stopTextSequence();
     var st = document.getElementById(ANIM_STYLE_ID);
     if (st) st.textContent = '';
-    withApplyGuard(function () { unsplitChars(); });
+    var fst = document.getElementById(FONT_STYLE_ID);
+    if (fst) fst.textContent = '';
+    withApplyGuard(function () { unsplitChars(); cleanupCharHandlers(); });
   }
 
   function parseAnimYaml(text) {
@@ -391,6 +938,7 @@
           (s.charAt(0) === "'" && s.charAt(s.length - 1) === "'")) return s.slice(1, -1);
       if (s === 'true') return true;
       if (s === 'false') return false;
+      if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
       return s;
     }
     function parseBlock(minIndent) {
@@ -479,9 +1027,10 @@
       var label = key;
       var fontFamily = cfg.font ? String(cfg.font) : null;
 
+      var entry = null;
       if (cfg.profiles && typeof cfg.profiles === 'object') {
         if (!key) key = Object.keys(cfg.profiles)[0];
-        var entry = key ? cfg.profiles[key] : null;
+        entry = key ? cfg.profiles[key] : null;
         if (entry) {
           if (typeof entry === 'string') css = entry;
           else if (typeof entry === 'object') {
@@ -499,11 +1048,35 @@
 
       if (fontFamily) ensureGoogleFont(fontFamily);
 
+      var timeRange = (entry && entry.timeRange) || cfg.timeRange;
+      if (timeRange && !isInTimeRange(timeRange)) {
+        clearAnimCss();
+        return { applied: false, name: key, label: label, reason: 'outside time range' };
+      }
+
       if (!css) {
         clearAnimCss();
         return { applied: false, name: key, label: label };
       }
-      applyAnimCss(css, key, label, vars, pixiTint, split);
+
+      var opts = {
+        font: fontFamily,
+        pixiScale: (entry && entry.pixiScale !== undefined) ? entry.pixiScale : (cfg.pixiScale !== undefined ? cfg.pixiScale : null),
+        pointerTrack: !!(entry && entry.pointerTrack) || !!cfg.pointerTrack,
+        externalUrl: (entry && entry.externalUrl) || cfg.externalUrl || null,
+        externalPrefix: (entry && entry.externalPrefix) || cfg.externalPrefix || null,
+        textSequence: (entry && entry.textSequence) || cfg.textSequence || null,
+        textSequenceInterval: (entry && entry.textSequenceInterval) || cfg.textSequenceInterval || 2000,
+        audioSync: !!(entry && entry.audioSync) || !!cfg.audioSync,
+        svgPerChar: !!(entry && entry.svgPerChar) || !!cfg.svgPerChar,
+        imgPerChar: !!(entry && entry.imgPerChar) || !!cfg.imgPerChar,
+        charImages: (entry && entry.charImages) || cfg.charImages || null,
+        charTitles: (entry && entry.charTitles) || cfg.charTitles || null,
+        charLinks: (entry && entry.charLinks) || cfg.charLinks || null,
+        charClick: !!(entry && entry.charClick) || !!cfg.charClick
+      };
+
+      applyAnimCss(css, key, label, vars, pixiTint, split, opts);
       return { applied: true, name: key, label: label, split: split, font: fontFamily };
     }).catch(function (err) {
       console.warn('[NameOverride] anim profile load failed:', err);
@@ -842,6 +1415,35 @@
     stopObserver();
     unregisterWsHandler();
     clearAnimCss();
+    try {
+      var app = window.__PIXI_APP__;
+      if (app && app.stage) {
+        (function traverseAndCleanup(node) {
+          if (!node) return;
+          if (node.__xmiScaleHooked && node.__xmiScaleOrig) {
+            try {
+              node.__xmiScaleOrig.x = (node.__xmiScaleOrig.x < 0 ? -1 : 1) * 1.0;
+              node.__xmiScaleOrig.y = (node.__xmiScaleOrig.y < 0 ? -1 : 1) * 1.0;
+              node.__xmiScaleMul = 1.0;
+            } catch (e) {}
+            node.__xmiScaleHooked = false;
+          }
+          if (node.__xmiOrigTexSet) {
+            try {
+              Object.defineProperty(node, 'texture', {
+                configurable: true,
+                get: function () { return this._texture; },
+                set: node.__xmiOrigTexSet
+              });
+            } catch (e) {}
+            node.__xmiOrigTexSet = null;
+          }
+          if (node.children && Array.isArray(node.children)) {
+            for (var i = 0; i < node.children.length; i++) traverseAndCleanup(node.children[i]);
+          }
+        })(app.stage);
+      }
+    } catch (e) {}
   }
 
   if (typeof window.xmiIOL.onCleanup === 'function') {
@@ -868,7 +1470,8 @@
         animCss: currentAnimCss,
         animProfile: currentAnimProfileName,
         animProfileLabel: currentAnimProfileLabel,
-        split: currentAnimSplit
+        split: currentAnimSplit,
+        pixiScale: currentPixiScale
       };
     },
     setDisplay: function (d) {

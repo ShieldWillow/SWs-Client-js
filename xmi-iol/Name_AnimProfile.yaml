@@ -1,61 +1,144 @@
+default: ""
 
-  "ink_mono":
-    label: "水墨画(濃淡墨)"
+profiles:
+  "ink_pastel":
+    label: "水墨画(青墨)"
     split: true
     css: |
-      @keyframes xmiSumiTone {
-        0% {
-          color: #080808;
-        }
-        25% {
-          color: #777777;
-        }
-        50% {
-          color: #dedbd2;
-        }
-        75% {
-          color: #353535;
-        }
-        100% {
-          color: #080808;
-        }
+      @keyframes xmiSumiBlueTone {
+        0%, 100% { color: #101c20; }
+        15% { color: #394c50; }
+        30% { color: #829496; }
+        45% { color: #172b30; }
+        60% { color: #a4b4b1; }
+        75% { color: #40565a; }
+        90% { color: #18272b; }
       }
 
-      @keyframes xmiSumiBleed {
+      @keyframes xmiSumiBlueBleed {
         0%, 100% {
           text-shadow:
-            0 0 1px rgba(0, 0, 0, 0.9),
-            1px 1px 2px rgba(0, 0, 0, 0.5);
+            0 0 1px rgba(4, 13, 16, 0.9),
+            0 1px 1px rgba(4, 13, 16, 0.7);
         }
         50% {
           text-shadow:
-            0 0 3px rgba(0, 0, 0, 1),
-            1px 2px 5px rgba(0, 0, 0, 0.85),
-            -1px 0 3px rgba(120, 120, 120, 0.5);
+            0 0 2px rgba(4, 13, 16, 0.95),
+            0 1px 3px rgba(4, 13, 16, 0.8),
+            1px 1px 2px rgba(71, 105, 110, 0.4),
+            -1px 0 2px rgba(180, 203, 200, 0.25);
         }
       }
 
-      @keyframes xmiSumiMovement {
+      @keyframes xmiSumiBlueBrush {
         0%, 100% {
           transform: translateY(0) scale(1);
+          opacity: 0.94;
+        }
+        25% {
+          transform: translateY(-0.6px) scaleY(1.015);
           opacity: 1;
         }
         50% {
-          transform: translateY(-1px) scale(1.025);
-          opacity: 0.86;
+          transform: translateY(0.3px) scaleY(0.99);
+          opacity: 0.91;
+        }
+        75% {
+          transform: translateY(-0.3px) scaleY(1.01);
+          opacity: 0.98;
         }
       }
 
       .xmi-char {
         display: inline-block;
         font-weight: 800;
+        color: #101c20;
         animation:
-          xmiSumiTone 5s ease-in-out infinite,
-          xmiSumiBleed 3.5s ease-in-out infinite,
-          xmiSumiMovement 4s ease-in-out infinite;
+          xmiSumiBlueTone 8s ease-in-out infinite,
+          xmiSumiBlueBleed 5.5s ease-in-out infinite,
+          xmiSumiBlueBrush 7s ease-in-out infinite;
         animation-delay:
-          calc(var(--xmi-char-index, 0) * -0.2s),
-          calc(var(--xmi-char-index, 0) * -0.15s),
-          calc(var(--xmi-char-index, 0) * -0.1s);
-        transform-origin: center center;
+          calc(var(--xmi-char-index, 0) * -0.22s),
+          calc(var(--xmi-char-index, 0) * -0.16s),
+          calc(var(--xmi-char-index, 0) * -0.12s);
+        transform-origin: center 75%;
+      }
+
+  "ink_mono":
+    label: "水墨画(本格・濃淡墨)"
+    split: true
+    css: |
+      @keyframes xmiSumiMonoTone {
+        0%, 100% { color: #080808; }
+        12% { color: #292929; }
+        26% { color: #707070; }
+        40% { color: #171717; }
+        54% { color: #aaa9a3; }
+        68% { color: #414141; }
+        82% { color: #121212; }
+        92% { color: #555550; }
+      }
+
+      @keyframes xmiSumiMonoBleed {
+        0%, 100% {
+          text-shadow:
+            0 0 1px rgba(0, 0, 0, 0.95),
+            0 1px 1px rgba(0, 0, 0, 0.7);
+        }
+        25% {
+          text-shadow:
+            0 0 2px rgba(0, 0, 0, 1),
+            0 1px 3px rgba(0, 0, 0, 0.85),
+            1px 1px 2px rgba(0, 0, 0, 0.35);
+        }
+        50% {
+          text-shadow:
+            0 0 1px rgba(0, 0, 0, 0.8),
+            0 1px 2px rgba(0, 0, 0, 0.55),
+            -1px 0 2px rgba(255, 255, 255, 0.2);
+        }
+        75% {
+          text-shadow:
+            0 0 3px rgba(0, 0, 0, 0.9),
+            0 1px 4px rgba(0, 0, 0, 0.75),
+            1px -1px 2px rgba(0, 0, 0, 0.3);
+        }
+      }
+
+      @keyframes xmiSumiMonoBrush {
+        0%, 100% {
+          transform: translateY(0) scale(1);
+          opacity: 0.92;
+          filter: contrast(1.05);
+        }
+        25% {
+          transform: translateY(-0.6px) scaleY(1.018);
+          opacity: 1;
+          filter: contrast(1.25);
+        }
+        50% {
+          transform: translateY(0.25px) scaleY(0.99);
+          opacity: 0.88;
+          filter: contrast(1.08);
+        }
+        75% {
+          transform: translateY(-0.3px) scaleY(1.01);
+          opacity: 0.97;
+          filter: contrast(1.2);
+        }
+      }
+
+      .xmi-char {
+        display: inline-block;
+        font-weight: 800;
+        color: #080808;
+        animation:
+          xmiSumiMonoTone 8s ease-in-out infinite,
+          xmiSumiMonoBleed 5.5s ease-in-out infinite,
+          xmiSumiMonoBrush 7s ease-in-out infinite;
+        animation-delay:
+          calc(var(--xmi-char-index, 0) * -0.22s),
+          calc(var(--xmi-char-index, 0) * -0.16s),
+          calc(var(--xmi-char-index, 0) * -0.12s);
+        transform-origin: center 75%;
       }

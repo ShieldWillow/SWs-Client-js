@@ -1,77 +1,276 @@
-default: "elegant_float_mincho"
 
 profiles:
-  "elegant_float_mincho":
-    label: "気品ある浮遊(明朝)"
+  "rgb":
+    label: "RGB"
     split: true
-    font: "Shippori Mincho B1"
-    vars:
-      ink_deep: "#1a2530"     # 深い墨色
-      silver_soft: "#9db4c0"  # 柔らかな銀青
     css: |
-      /* 
-       * キーフレーム定義
-       * 1. 極小の上下浮遊 (Breath)
-       *    -0.8px ~ +0.8px の間で、ゆっくりと往復します。
-       *    この程度の変位なら、影レイヤーとのズレは知覚されません。
-       */
-      @keyframes xmiElegantFloat {
+      @keyframes xmiRGBCycle {
+        0%   { color: #ef4444; }
+        16%  { color: #f59e0b; }
+        33%  { color: #22c55e; }
+        50%  { color: #06b6d4; }
+        66%  { color: #3b82f6; }
+        83%  { color: #a855f7; }
+        100% { color: #ef4444; }
+      }
+
+      @keyframes xmiRGBGlow {
         0%, 100% {
-          transform: translateY(0px);
+          text-shadow: 0 0 3px currentColor, 0 0 7px currentColor;
         }
         50% {
-          transform: translateY(-0.8px);
+          text-shadow: 0 0 7px currentColor, 0 0 16px currentColor;
         }
       }
 
-      /* 
-       * 2. 光沢の変化 (Glow Shift)
-       *    色が濃淡を持ち、text-shadow で奥行きを出すことで
-       *    「浮いている」感覚を増幅させます。
-       */
-      @keyframes xmiElegantGlow {
-        0%, 100% {
-          color: var(--xmi-name-ink-deep);
-          text-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-        }
-        50% {
-          color: var(--xmi-name-silver-soft);
-          text-shadow: 0 2px 4px rgba(157, 180, 192, 0.3);
-        }
-      }
-
-      /* 
-       * .xmi-char への適用
-       * セクタ指定なし。ルールファイルの正規化により、
-       * メイン・影ともに同じ動きが適用され、完全に同期します。
-       */
       .xmi-char {
         display: inline-block;
-        font-family: "Shippori Mincho B1", serif;
-        font-weight: 400;
-        letter-spacing: 0.1em;
-        
-        /* アニメーション設定 */
+        font-weight: 700;
         animation:
-          xmiElegantFloat 6s ease-in-out infinite,
-          xmiElegantGlow 8s ease-in-out infinite;
-          
-        /* 波打つための遅延 (インデックス利用) */
+          xmiRGBCycle 3.2s linear infinite,
+          xmiRGBGlow 2.4s ease-in-out infinite;
         animation-delay:
-          calc(var(--xmi-char-index, 0) * -0.3s),
-          calc(var(--xmi-char-index, 0) * -0.4s);
-          
-        /* パフォーマンス最適化 */
-        will-change: transform, color, text-shadow;
-        backface-visibility: hidden;
+          calc(var(--xmi-char-index, 0) * -0.12s),
+          calc(var(--xmi-char-index, 0) * -0.12s);
       }
 
-      /* 
-       * ホバー時のインタラクション
-       * マウスを乗せた瞬間だけ、少し高く持ち上げて反応させる
-       */
-      .xmi-char:hover {
-        transform: translateY(-2px) scale(1.02);
-        transition: transform 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-        z-index: 10;
+  "ink_pastel":
+    label: "水墨画(青墨)"
+    split: true
+    font: "Yuji Syuku"
+    css: |
+      @keyframes xmiSumiBlueWet {
+        0%, 100% {
+          opacity: 0.96;
+          filter: contrast(1.12) brightness(0.94);
+          text-shadow:
+            0 0 0.5px rgba(3, 13, 17, 0.95),
+            0 1px 1.5px rgba(3, 13, 17, 0.65),
+            0 0 3px rgba(34, 61, 68, 0.22);
+        }
+        30% {
+          opacity: 1;
+          filter: contrast(1.3) brightness(1.04);
+          text-shadow:
+            0 0 1px rgba(3, 13, 17, 1),
+            0 1px 3px rgba(3, 13, 17, 0.85),
+            1px 1px 3px rgba(34, 61, 68, 0.4);
+        }
+        65% {
+          opacity: 0.91;
+          filter: contrast(1.08) brightness(0.91);
+          text-shadow:
+            0 0 2px rgba(3, 13, 17, 0.85),
+            0 1px 2px rgba(3, 13, 17, 0.5),
+            -1px 0 3px rgba(179, 205, 203, 0.3);
+        }
+      }
+
+      @keyframes xmiSumiBlueBrush {
+        0%, 100% {
+          transform: translateY(0) scale(1);
+        }
+        25% {
+          transform: translateY(-0.35px) scaleY(1.012);
+        }
+        50% {
+          transform: translateY(0.2px) scaleY(0.995);
+        }
+        75% {
+          transform: translateY(-0.2px) scaleY(1.006);
+        }
+      }
+
+      .xmi-char {
+        display: inline-block;
+        font-family: "Yuji Syuku", serif;
+        font-weight: 400;
+
+        color: transparent;
+        -webkit-text-fill-color: transparent;
+
+        background-image:
+          radial-gradient(
+            ellipse at 24% 35%,
+            rgba(4, 13, 16, 0.95) 0%,
+            rgba(4, 13, 16, 0.55) 32%,
+            transparent 70%
+          ),
+          linear-gradient(
+            112deg,
+            #071114 0%,
+            #1b3036 12%,
+            #607779 23%,
+            #17272c 35%,
+            #b9c8c5 47%,
+            #354e53 58%,
+            #091418 70%,
+            #8ca2a1 83%,
+            #17262b 93%,
+            #050b0e 100%
+          );
+
+        background-size: 100% 100%;
+        background-repeat: no-repeat;
+        background-blend-mode: multiply;
+        background-clip: text;
+        -webkit-background-clip: text;
+
+        animation:
+          xmiSumiBlueWet 5.8s ease-in-out infinite,
+          xmiSumiBlueBrush 7.2s ease-in-out infinite;
+
+        animation-delay:
+          calc(var(--xmi-char-index, 0) * -0.19s),
+          calc(var(--xmi-char-index, 0) * -0.13s);
+
+        transform-origin: center 75%;
+        -webkit-text-stroke: 0.15px rgba(5, 15, 19, 0.35);
+      }
+
+  "ink_mono":
+    label: "水墨画(本格・濃淡墨)"
+    split: true
+    font: "Yuji Syuku"
+    css: |
+      @keyframes xmiSumiMonoWet {
+        0%, 100% {
+          opacity: 0.96;
+          filter: contrast(1.12) brightness(0.94);
+          text-shadow:
+            0 0 0.5px rgba(0, 0, 0, 0.98),
+            0 1px 1.5px rgba(0, 0, 0, 0.72),
+            0 0 3px rgba(0, 0, 0, 0.25);
+        }
+
+        25% {
+          opacity: 1;
+          filter: contrast(1.38) brightness(1.05);
+          text-shadow:
+            0 0 1px rgba(0, 0, 0, 1),
+            0 1px 3px rgba(0, 0, 0, 0.9),
+            1px 1px 3px rgba(0, 0, 0, 0.45);
+        }
+
+        50% {
+          opacity: 0.9;
+          filter: contrast(1.08) brightness(0.9);
+          text-shadow:
+            0 0 1px rgba(0, 0, 0, 0.9),
+            0 1px 2px rgba(0, 0, 0, 0.55),
+            -1px 0 3px rgba(150, 150, 150, 0.3);
+        }
+
+        75% {
+          opacity: 0.98;
+          filter: contrast(1.3) brightness(1);
+          text-shadow:
+            0 0 2px rgba(0, 0, 0, 1),
+            0 1px 4px rgba(0, 0, 0, 0.82),
+            1px -1px 3px rgba(0, 0, 0, 0.35);
+        }
+      }
+
+      @keyframes xmiSumiMonoBrush {
+        0%, 100% {
+          transform: translateY(0) scale(1);
+        }
+        25% {
+          transform: translateY(-0.4px) scaleY(1.015);
+        }
+        50% {
+          transform: translateY(0.25px) scaleY(0.992);
+        }
+        75% {
+          transform: translateY(-0.2px) scaleY(1.008);
+        }
+      }
+
+      .xmi-char {
+        display: inline-block;
+        font-family: "Yuji Syuku", serif;
+        font-weight: 400;
+
+        color: transparent;
+        -webkit-text-fill-color: transparent;
+
+        background-image:
+          radial-gradient(
+            ellipse at 23% 37%,
+            rgba(0, 0, 0, 0.98) 0%,
+            rgba(0, 0, 0, 0.65) 34%,
+            transparent 70%
+          ),
+          linear-gradient(
+            112deg,
+            #030303 0%,
+            #171717 11%,
+            #666660 22%,
+            #202020 34%,
+            #d2d0c8 46%,
+            #565653 57%,
+            #080808 69%,
+            #a7a69f 81%,
+            #292929 92%,
+            #030303 100%
+          );
+
+        background-size: 100% 100%;
+        background-repeat: no-repeat;
+        background-blend-mode: multiply;
+        background-clip: text;
+        -webkit-background-clip: text;
+
+        animation:
+          xmiSumiMonoWet 5.5s ease-in-out infinite,
+          xmiSumiMonoBrush 7s ease-in-out infinite;
+
+        animation-delay:
+          calc(var(--xmi-char-index, 0) * -0.21s),
+          calc(var(--xmi-char-index, 0) * -0.14s);
+
+        transform-origin: center 75%;
+        -webkit-text-stroke: 0.2px rgba(0, 0, 0, 0.5);
+      }
+
+  "chill01":
+    label: "チル 01"
+    split: true
+    css: |
+      @keyframes xmiChillSway {
+        0%, 100% {
+          transform: translateY(0) rotate(0deg);
+        }
+        25% {
+          transform: translateY(-1px) rotate(-0.65deg);
+        }
+        50% {
+          transform: translateY(-0.2px) rotate(0deg);
+        }
+        75% {
+          transform: translateY(1px) rotate(0.65deg);
+        }
+      }
+
+      @keyframes xmiChillGlow {
+        0%, 100% {
+          text-shadow: 0 0 4px rgba(168, 218, 220, 0.3);
+        }
+        50% {
+          text-shadow:
+            0 0 7px rgba(168, 218, 220, 0.55),
+            0 0 14px rgba(168, 218, 220, 0.25);
+        }
+      }
+
+      .xmi-char {
+        display: inline-block;
+        font-weight: 700;
+        color: #a8dadc;
+        animation:
+          xmiChillSway 7s ease-in-out infinite,
+          xmiChillGlow 5.5s ease-in-out infinite;
+        animation-delay:
+          calc(var(--xmi-char-index, 0) * -0.15s),
+          calc(var(--xmi-char-index, 0) * -0.12s);
       }

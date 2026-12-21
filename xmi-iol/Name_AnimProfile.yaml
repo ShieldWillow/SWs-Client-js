@@ -1,30 +1,34 @@
 profiles:
-  "debug_ink_simple":
-    label: "デバッグ用(水墨画・全体同期)"
-    split: false # ★重要: 文字分割オフ。影と文字のズレを物理的に防ぐ
+  "debug_ink_sync":
+    label: "デバッグ用(水墨画・影同期)"
+    split: false # ★重要: 文字分割オフ。DOM構造をシンプルにし、影レイヤーへのアクセスを容易にする
     font: "Yuji Syuku"
     css: |
       /* 
-       * グラデーションの位置を左右にスライドさせるアニメーション
-       * 「白 -> 淡い青 -> 濃い青墨 -> 黒 -> 淡い青 -> 白」の循環
+       * 1. 墨の流れを表すカラーアニメーション
+       * background-position ではなく color を変化させることで、
+       * テキスト層と影層の両方に確実に反映されるようにする
        */
-      @keyframes xmiDebugInkFlow {
-        0% {
-          background-position: 0% 50%;
+      @keyframes xmiInkColorFlow {
+        0%, 100% {
+          color: #f8fafc; /* 紙の色 (Slate-50) */
+        }
+        25% {
+          color: #cbd5e1; /* 薄い青灰 (Slate-300) */
         }
         50% {
-          background-position: 100% 50%;
+          color: #475569; /* 中程度の青墨 (Slate-600) */
         }
-        100% {
-          background-position: 0% 50%;
+        75% {
+          color: #0f172a; /* 濃い青墨 (Slate-900) */
         }
       }
 
       /* 
-       * 筆圧の変化を表すスケール・歪みアニメーション
+       * 2. 筆圧の変化を表す Transform アニメーション
        * skewX で払い、scaleY で厚みを出す
        */
-      @keyframes xmiDebugBrushMove {
+      @keyframes xmiBrushPressureSync {
         0%, 100% {
           transform: translateY(0px) rotate(0deg) skewX(0deg) scaleY(1);
           filter: contrast(1.1) brightness(0.95);
@@ -47,68 +51,68 @@ profiles:
       }
 
       /* 
-       * ニックネーム要素全体への適用
-       * [data-functional-selector="nickname"] は shadow-text の親容器などを指すため、
-       * ここに style を当てれば、内部の text/shadow 層すべてに波及し、一体として動きます。
+       * 3. 影のにじみを表す Text-Shadow アニメーション
+       * 影レイヤーにも適用することで、墨が紙に染み込むような奥行きを出す
        */
-      [data-functional-selector="nickname"] {
+      @keyframes xmiInkShadowPulse {
+        0%, 100% {
+          text-shadow: 
+            0 0 1px rgba(15, 23, 42, 0.4),
+            0 1px 2px rgba(15, 23, 42, 0.2);
+        }
+        50% {
+          /* 中心部がくっきりとし、周囲がわずかに滲む瞬間を作る */
+          text-shadow: 
+            0 0 0.5px rgba(15, 23, 42, 0.8),
+            0 2px 4px rgba(15, 23, 42, 0.4);
+        }
+      }
+
+      /* 
+       * ★核心: テキスト層 ([data-xmi-name-part="text"]) への適用
+       */
+      [data-xmi-name-part="text"] {
         display: inline-block;
-        position: relative;
-        
-        /* フォント強制 (rules上 !important で注入されるため、ここでは念のため) */
         font-family: "Yuji Syuku", serif;
         font-weight: 400;
         
-        /* ★核心: テキスト自体を透明にし、背景画像で塗りつぶす */
-        color: transparent;
-        -webkit-text-fill-color: transparent;
-        
-        /* 
-         * 青みを帯びた墨色のグラデーション
-         * #ffffff (白/紙) から始まり、
-         * #cbd5e1 (薄い青灰), 
-         * #64748b (中程度の青墨), 
-         * #1e293b (濃い青墨), 
-         * #0f172a (ほぼ黒) へと続く
-         */
-        background-image: linear-gradient(
-          90deg,
-          #ffffff 0%,
-          #e2e8f0 15%,
-          #94a3b8 30%,
-          #475569 45%,
-          #1e293b 60%,
-          #0f172a 75%,
-          #1e293b 85%,
-          #475569 95%,
-          #ffffff 100%
-        );
-        
-        /* サイズを大きくして、position移動で模様が流れるように見せる */
-        background-size: 300% 100%;
-        background-repeat: no-repeat;
-        background-clip: text;
-        -webkit-background-clip: text;
-        
         /* アニメーション適用 */
         animation:
-          xmiDebugInkFlow 6s ease-in-out infinite,
-          xmiDebugBrushMove 4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+          xmiInkColorFlow 6s ease-in-out infinite,
+          xmiBrushPressureSync 4s cubic-bezier(0.4, 0, 0.2, 1) infinite,
+          xmiInkShadowPulse 3s ease-in-out infinite;
           
-        /* パフォーマンス向上のためのヒント */
-        will-change: background-position, transform, filter;
+        will-change: transform, filter, color, text-shadow;
+      }
+
+      /* 
+       * ★核心: 影層 ([data-xmi-name-part="shadow"]) への適用
+       * 同じアニメーションを適用することで、位置ずれを防ぐ
+       * ただし、影層なので color は透明または暗めに固定し、text-shadow で存在感を出す
+       */
+      [data-xmi-name-part="shadow"] {
+        display: inline-block;
+        font-family: "Yuji Syuku", serif;
+        font-weight: 400;
+        
+        /* 影層自体は黒っぽくしておくか、透明にして text-shadow のみに頼る */
+        /* ここでは、テキスト層と同様に動くために transform/filter/color を共有する */
+        animation:
+          xmiInkColorFlow 6s ease-in-out infinite,
+          xmiBrushPressureSync 4s cubic-bezier(0.4, 0, 0.2, 1) infinite,
+          xmiInkShadowPulse 3s ease-in-out infinite;
+          
+        /* 影層は通常、元のテキストの下に重ねられるため、色はダークトーン寄りに調整 */
+        /* もし影層が見えすぎる場合は opacity を下げるなど調整可能 */
+        opacity: 0.8; 
+        
+        will-change: transform, filter, color, text-shadow;
       }
       
       /* 
-       * Shadow Text の各層に対しても同じスタイルを継承させるための明示的な記述
-       * rules上、[data-xmi-name-part] 等は .xmi-char に正規化されますが、
-       * split:false の場合は直接セレクタを使う必要があります。
+       * 隠し層 (hidden) も同期させる必要がある場合 (稀だが保険として)
        */
-      [data-xmi-name-part="text"],
-      [data-xmi-name-part="shadow"] {
-        color: inherit;
-        -webkit-text-fill-color: inherit;
-        background: inherit;
-        background-clip: inherit;
-        -webkit-background-clip: inherit;
+      [data-xmi-name-part="hidden"] {
+         animation:
+          xmiBrushPressureSync 4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
       }

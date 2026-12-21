@@ -2,52 +2,64 @@ default: "sumi_ink"
 
 profiles:
   "sumi_ink":
-    label: "水墨画（墨汁・濃淡グラデーション）"
+    label: "水墨画"
     split: true
     font: "Yuji Syuku"
     css: |
-      @keyframes xmiSumiInkWet {
+      /* 青みを帯びた墨色の濃淡が文字の上をゆっくり流れる */
+      @keyframes xmiSumiInkFlow {
         0%, 100% {
-          opacity: 0.97;
-          filter: contrast(1.12) brightness(0.98);
-          text-shadow:
-            0 0 0.45px rgba(8, 7, 6, 0.98),
-            0 0.7px 1.2px rgba(12, 11, 9, 0.62),
-            0 0 2.8px rgba(25, 23, 19, 0.28),
-            0 0 5px rgba(35, 32, 27, 0.10);
+          background-position: 0% 34%, 0% 48%;
         }
-        32% {
-          opacity: 1;
-          filter: contrast(1.22) brightness(1.035);
-          text-shadow:
-            0 0 0.7px rgba(5, 4, 3, 1),
-            0 0.8px 1.8px rgba(9, 8, 7, 0.78),
-            0 0 3.5px rgba(18, 16, 13, 0.34),
-            0 0 6px rgba(28, 25, 21, 0.13);
-        }
-        68% {
-          opacity: 0.94;
-          filter: contrast(1.08) brightness(0.965);
-          text-shadow:
-            0 0 0.35px rgba(12, 11, 9, 0.92),
-            0 0.5px 1.1px rgba(18, 16, 13, 0.52),
-            0 0 2.4px rgba(30, 27, 22, 0.22),
-            0 0 4px rgba(40, 36, 30, 0.08);
+        50% {
+          background-position: 100% 66%, 100% 54%;
         }
       }
 
+      /* 墨の濃度と青い艶が静かに変化する */
+      @keyframes xmiSumiInkWet {
+        0%, 100% {
+          opacity: 0.97;
+          filter: contrast(1.12) brightness(0.98) saturate(1.12);
+          text-shadow:
+            0 0 0.55px rgba(2, 12, 20, 0.98),
+            0 1px 1.5px rgba(3, 19, 30, 0.72),
+            0 0 3px rgba(88, 151, 174, 0.22);
+        }
+        30% {
+          opacity: 1;
+          filter: contrast(1.2) brightness(1.09) saturate(1.2);
+          text-shadow:
+            0 0 0.7px rgba(2, 13, 22, 1),
+            0 1px 2px rgba(3, 22, 35, 0.82),
+            0 0 5px rgba(133, 190, 208, 0.34);
+        }
+        68% {
+          opacity: 0.94;
+          filter: contrast(1.1) brightness(0.95) saturate(1.08);
+          text-shadow:
+            0 0 0.45px rgba(2, 11, 19, 0.96),
+            0 1px 1.3px rgba(3, 17, 28, 0.66),
+            0 0 3.5px rgba(72, 132, 155, 0.25);
+        }
+      }
+
+      /* 筆致の揺れ。文字ごとに位相をずらして自然な不揃いを出す */
       @keyframes xmiSumiInkBrush {
         0%, 100% {
-          transform: translateY(0) scaleY(1);
+          transform: translateY(0) rotate(0deg) scale(1);
         }
-        25% {
-          transform: translateY(-0.16px) scaleY(1.004);
+        18% {
+          transform: translateY(-1.15px) rotate(-0.72deg) scaleY(1.018);
         }
-        50% {
-          transform: translateY(0.1px) scaleY(0.998);
+        39% {
+          transform: translateY(0.45px) rotate(0.38deg) scaleY(0.99);
         }
-        75% {
-          transform: translateY(-0.08px) scaleY(1.002);
+        61% {
+          transform: translateY(1.05px) rotate(0.68deg) scaleY(1.014);
+        }
+        82% {
+          transform: translateY(-0.5px) rotate(-0.32deg) scaleY(1.006);
         }
       }
 
@@ -57,59 +69,103 @@ profiles:
         font-family: "Yuji Syuku", serif;
         font-weight: 400;
         letter-spacing: 0.012em;
+        color: #79a8bb;
 
-        color: #24221e;
-        -webkit-text-fill-color: transparent;
-
+        /*
+         * 無彩色のグレーを使わず、青黒・藍・青みの淡墨で構成。
+         * radial-gradient は墨溜まり、linear-gradient は墨色の流れを表現。
+         * multiply 合成は使わず、明るい青白い淡墨が黒に潰れないようにする。
+         */
         background-image:
           radial-gradient(
-            ellipse at 19% 27%,
-            rgba(5, 4, 3, 0.78) 0%,
-            rgba(8, 7, 6, 0.42) 24%,
-            rgba(15, 13, 10, 0.08) 48%,
-            transparent 68%
-          ),
-          radial-gradient(
-            ellipse at 79% 72%,
-            rgba(239, 236, 227, 0.62) 0%,
-            rgba(210, 206, 195, 0.24) 25%,
-            transparent 58%
+            ellipse at 24% 36%,
+            rgba(3, 15, 24, 0.96) 0%,
+            rgba(9, 34, 48, 0.78) 34%,
+            rgba(64, 115, 137, 0.32) 57%,
+            transparent 76%
           ),
           linear-gradient(
-            112deg,
-            #080807 0%,
-            #191815 10%,
-            #3a3832 21%,
-            #625f57 32%,
-            #292722 42%,
-            #aaa69b 53%,
-            #dedbd1 59%,
-            #77736a 68%,
-            #302e28 79%,
-            #aaa69b 90%,
-            #090908 100%
+            116deg,
+            #06131d 0%,
+            #0a202d 8%,
+            #12384a 17%,
+            #28596d 27%,
+            #58899d 36%,
+            #b5d4df 44%,
+            #78a9bb 51%,
+            #315d70 60%,
+            #102c3a 69%,
+            #47788d 78%,
+            #c6e0e8 87%,
+            #416f82 94%,
+            #071722 100%
           );
-
-        background-size: 100% 100%;
-        background-position: center;
+        background-size: 180% 190%, 280% 180%;
+        background-position: 0% 34%, 0% 48%;
         background-repeat: no-repeat;
-        background-blend-mode: multiply, screen, normal;
         background-clip: text;
         -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
 
-        -webkit-text-stroke: 0.22px rgba(8, 7, 6, 0.48);
+        /* 輪郭も青黒に寄せ、灰色・純黒の縁取りを避ける */
+        -webkit-text-stroke: 0.18px rgba(3, 17, 27, 0.72);
         transform-origin: center 72%;
 
         animation:
-          xmiSumiInkWet 6.8s ease-in-out infinite,
-          xmiSumiInkBrush 8.4s ease-in-out infinite;
+          xmiSumiInkFlow 5.2s ease-in-out infinite,
+          xmiSumiInkWet 4.6s ease-in-out infinite,
+          xmiSumiInkBrush 5.8s ease-in-out infinite;
         animation-delay:
-          calc(var(--xmi-char-index, 0) * -0.17s),
-          calc(var(--xmi-char-index, 0) * -0.11s);
+          calc(var(--xmi-char-index, 0) * -0.22s),
+          calc(var(--xmi-char-index, 0) * -0.16s),
+          calc(var(--xmi-char-index, 0) * -0.19s);
       }
 
       @media (prefers-reduced-motion: reduce) {
         .xmi-char {
           animation: none;
+          background-position: 50% 50%, 50% 50%;
         }
+      }
+
+  "chill01":
+    label: "チル 01"
+    split: true
+    css: |
+      @keyframes xmiChillSway {
+        0%, 100% {
+          transform: translateY(0) rotate(0deg);
+        }
+        25% {
+          transform: translateY(-1px) rotate(-0.65deg);
+        }
+        50% {
+          transform: translateY(-0.2px) rotate(0deg);
+        }
+        75% {
+          transform: translateY(1px) rotate(0.65deg);
+        }
+      }
+
+      @keyframes xmiChillGlow {
+        0%, 100% {
+          text-shadow: 0 0 4px rgba(168, 218, 220, 0.3);
+        }
+        50% {
+          text-shadow:
+            0 0 7px rgba(168, 218, 220, 0.55),
+            0 0 14px rgba(168, 218, 220, 0.25);
+        }
+      }
+
+      .xmi-char {
+        display: inline-block;
+        font-weight: 700;
+        color: #a8dadc;
+        animation:
+          xmiChillSway 7s ease-in-out infinite,
+          xmiChillGlow 5.5s ease-in-out infinite;
+        animation-delay:
+          calc(var(--xmi-char-index, 0) * -0.15s),
+          calc(var(--xmi-char-index, 0) * -0.12s);
       }

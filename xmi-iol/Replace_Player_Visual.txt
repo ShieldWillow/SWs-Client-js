@@ -18,7 +18,8 @@
   var avatarLoop = null;
 
   // ===== スプライト仕様 =====
-  var SHEET_SIZES = [4096, 8192];
+  // Potato=2048 / Low=4096 / High=8192
+  var SHEET_SIZES = [2048, 4096, 8192];
   var COLS = 16;
   var MAX_FRAMES = COLS * COLS;
   var FPS = 60;
@@ -27,35 +28,30 @@
     return w === h && SHEET_SIZES.indexOf(w) !== -1;
   }
 
-  // ===== 端末性能の自動判定 =====
-  var LOW_END_DEVICE_AUTO = (function () {
-    try {
-      var ua = navigator.userAgent || '';
-      if (/iPad|iPhone|iPod|Android/i.test(ua)) return true;
-      if (/Windows|Macintosh|Linux|X11/i.test(ua)) return false;
-      var mem = navigator.deviceMemory;
-      if (typeof mem === 'number' && isFinite(mem)) return mem <= 4;
-    } catch (e) {}
-    return false;
-  })();
+  // ===== 画質モード =====
+  var MODE_POTATO = 'potato';
+  var MODE_LOW = 'low';
+  var MODE_HIGH = 'high';
+  var VALID_MODES = [MODE_POTATO, MODE_LOW, MODE_HIGH];
 
-  var modeOverride = null;
+  // デフォルトは Potato
+  var modeOverride = MODE_POTATO;
+
   try {
     var savedMode = localStorage.getItem(MODE_OVERRIDE_KEY);
-    if (savedMode === 'high' || savedMode === 'low') modeOverride = savedMode;
+    if (savedMode && VALID_MODES.indexOf(savedMode) !== -1) {
+      modeOverride = savedMode;
+    }
+    // 'auto' など旧値は無視 → デフォルト(Potato)を使用
   } catch (e) {}
 
-  function isLowMode() {
-    if (modeOverride === 'low') return true;
-    if (modeOverride === 'high') return false;
-    return LOW_END_DEVICE_AUTO;
-  }
+  function getMode() { return modeOverride; }
+  function isPotatoMode() { return modeOverride === MODE_POTATO; }
+  function isLowMode() { return modeOverride === MODE_LOW; }
+  function isHighMode() { return modeOverride === MODE_HIGH; }
 
-  console.log('[xmiIOL avatar] 端末判定: ' +
-    (LOW_END_DEVICE_AUTO ? 'low (モバイル系)' : 'default (デスクトップ系)') +
-    ' / modeOverride=' + (modeOverride || 'auto') +
-    ' / effective=' + (isLowMode() ? 'low' : 'high') +
-    ' / UA=' + (navigator.userAgent || 'unknown'));
+  console.log('[xmiIOL avatar] mode=' + getMode() +
+    ' (potato=2048 / low=4096 / high=8192)');
 
   // ===== WSフック =====
   var myPlayerName = null;
@@ -132,6 +128,20 @@
 
   function getMyPlayerName() {
     if (myPlayerName) return myPlayerName;
+
+    // Name Override ファイルから元の名前を取得（DOM が書き換えられていても正しい名前を返す）
+    try {
+      if (window.__xmiIOLNameOverride &&
+          typeof window.__xmiIOLNameOverride.getOriginal === 'function') {
+        var orig = window.__xmiIOLNameOverride.getOriginal();
+        if (orig) {
+          var trimmed = String(orig).trim();
+          if (trimmed) return trimmed;
+        }
+      }
+    } catch (e) {}
+
+    // DOM から取得（フォールバック）
     try {
       var el = document.querySelector('[data-functional-selector="nickname"]');
       if (el) {
@@ -248,12 +258,31 @@
 
   var canvasCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
 
+  // ===== 名前オフセット（Name Override 互換） =====
+  // 2つ目のファイル（Name Override）が node.text を DISPLAY_NAME に書き換えると、
+  // 単純な「node.text に元の名前が含まれるか」判定が失敗する。
+  // 対策：
+  //   - __xmiNameOverride フラグが立っていれば名前ノードと判定
+  //   - 一度名前ノードと判定したら __amiyaNameNode フラグを永続化
   function applyNameOffset(node) {
-    var nm = getMyPlayerName();
-    if (!nm) return;
     try {
-      if (node.text === undefined) return;
-      if (String(node.text).indexOf(nm) === -1) return;
+      if (!node || node.text === undefined) return;
+
+      // 名前ノード判定
+      if (!node.__amiyaNameNode) {
+        if (node.__xmiNameOverride) {
+          // Name Override ファイルが書き換えたノード
+          node.__amiyaNameNode = true;
+        } else {
+          var nm = getMyPlayerName();
+          if (nm && String(node.text).indexOf(nm) !== -1) {
+            node.__amiyaNameNode = true;
+          } else {
+            return;
+          }
+        }
+      }
+
       if (typeof node.__origNameY !== 'number') {
         node.__origNameY = node.y;
       }
@@ -510,7 +539,7 @@
     var w = bt.width, h = bt.height;
     if (!isAllowedSheetSize(w, h)) {
       throw new Error('KTX2 サイズ不一致: ' + w + 'x' + h +
-                      ' (期待: 4096x4096 または 8192x8192)');
+                      ' (期待: 2048/4096/8192 正方)');
     }
     return bt;
   }
@@ -540,8 +569,7 @@
     }
 
     return Promise.reject(new Error(
-      'PIXI / KTX2 ローダーが見つかりません (window.PIXI 非公開・app.loader なし)。' +
-      'フォールバックを試みます'
+      'PIXI / KTX2 ローダーが見つかりません。フォールバックを試みます'
     ));
   }
 
@@ -675,7 +703,7 @@
             var h = img.naturalHeight || img.height || 0;
             if (!isAllowedSheetSize(w, h)) {
               cleanup();
-              reject(new Error('画像は 4096x4096 または 8192x8192 のみ対応 (' + w + 'x' + h + ')'));
+              reject(new Error('画像は 2048/4096/8192 正方のみ対応 (' + w + 'x' + h + ')'));
               return;
             }
             var makeBmp = (typeof createImageBitmap === 'function')
@@ -718,29 +746,45 @@
   function buildFallbackCandidates(url, sheetKey) {
     if (!url) return [];
     if (!isKtx2Url(url)) return [];
-
     if (!sheetKey || !SHEETS[sheetKey] || !Array.isArray(SHEETS[sheetKey].fallbacks)) {
       return [];
     }
 
     var list = SHEETS[sheetKey].fallbacks;
-    var failUrl = list[0] || null;
-    var lowUrl = list[1] || null;
+    function findByRole(r) {
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].role === r) return list[i];
+      }
+      return null;
+    }
+    var failEntry = findByRole('fail');
+    var lowEntry = findByRole('low');
+    var potatoEntry = findByRole('potato');
 
-    if (isLowMode()) {
-      if (lowUrl) return [{ url: lowUrl, role: 'low' }];
-      if (failUrl) return [{ url: failUrl, role: 'fail' }];
-      return [];
-    } else {
-      if (failUrl) return [{ url: failUrl, role: 'fail' }];
+    if (isPotatoMode()) {
+      if (potatoEntry) return [{ url: potatoEntry.url, role: 'potato' }];
+      if (lowEntry) return [{ url: lowEntry.url, role: 'low' }];
+      if (failEntry) return [{ url: failEntry.url, role: 'fail' }];
       return [];
     }
+    if (isLowMode()) {
+      if (lowEntry) return [{ url: lowEntry.url, role: 'low' }];
+      if (failEntry) return [{ url: failEntry.url, role: 'fail' }];
+      return [];
+    }
+    // high
+    if (failEntry) return [{ url: failEntry.url, role: 'fail' }];
+    return [];
   }
 
   function getEffectiveScale(sheetDef, source) {
     if (!sheetDef) return 1.0;
-    var isLow = !!(source && source.role === 'low');
-    if (isLow && typeof sheetDef.scaleLow === 'number' &&
+    var role = source && source.role;
+    if (role === 'potato' && typeof sheetDef.scalePotato === 'number' &&
+        isFinite(sheetDef.scalePotato) && sheetDef.scalePotato > 0) {
+      return sheetDef.scalePotato;
+    }
+    if (role === 'low' && typeof sheetDef.scaleLow === 'number' &&
         isFinite(sheetDef.scaleLow) && sheetDef.scaleLow > 0) {
       return sheetDef.scaleLow;
     }
@@ -757,11 +801,17 @@
 
     var candidates = buildFallbackCandidates(url, sheetKey);
     var chain = [];
+    var mode = getMode();
 
-    var hasLowFallback = isLowMode() && candidates.length === 1 &&
-      candidates[0].role === 'low';
+    // potato / low モードで専用フォールバックがある場合は KTX2 をスキップ
+    var canSkipKtx2 = (mode === MODE_POTATO || mode === MODE_LOW) &&
+      candidates.length > 0 &&
+      (candidates[0].role === 'potato' || candidates[0].role === 'low');
 
-    if (!hasLowFallback) {
+    if (!canSkipKtx2) {
+      if (mode === MODE_POTATO || mode === MODE_LOW) {
+        console.warn('[xmiIOL avatar] ' + mode + ' モードですが該当 fallback なし。KTX2 を試行: ' + url);
+      }
       chain.push({
         label: 'KTX2',
         loader: function () {
@@ -771,13 +821,13 @@
         }
       });
     } else {
-      console.log('[xmiIOL avatar] low モード + fallback_low ありのため KTX2 をスキップします: ' + url);
+      console.log('[xmiIOL avatar] ' + mode + ' モード + fallback ありのため KTX2 をスキップ: ' + url);
     }
 
     candidates.forEach(function (c, i) {
       var role = c.role;
       chain.push({
-        label: (role === 'low' ? 'fallback_low' : 'fallback_fail') + '#' + (i + 1),
+        label: 'fallback_' + role + '#' + (i + 1),
         loader: function () {
           return loadBitmap(c.url).then(function (bmp) {
             return { type: 'bitmap', data: bmp, url: c.url, role: role };
@@ -958,7 +1008,7 @@
       }
       if (!isAllowedSheetSize(bt.width, bt.height)) {
         console.error('[xmiIOL avatar] KTX2 BaseTexture サイズ不一致: ' +
-                      bt.width + 'x' + bt.height + ' (期待: 4096x4096 または 8192x8192)');
+                      bt.width + 'x' + bt.height + ' (期待: 2048/4096/8192 正方)');
         return null;
       }
       tileW = bt.width / COLS;
@@ -973,7 +1023,7 @@
       if (!bmp || !isAllowedSheetSize(bmp.width, bmp.height)) {
         console.error('[xmiIOL avatar] bitmap サイズ不一致: ' +
                       (bmp ? bmp.width + 'x' + bmp.height : 'null') +
-                      ' (期待: 4096x4096 または 8192x8192)');
+                      ' (期待: 2048/4096/8192 正方)');
         return null;
       }
       tileW = bmp.width / COLS;
@@ -1522,12 +1572,16 @@
 
     var fileMap = {};
 
+    // fallback 配列は {url, role} の配列とする
+    // role: 'fail' (KTX2失敗時) / 'low' (低画質) / 'potato' (超低画質 2048)
     function collectFallbacks(prefix) {
       var out = [];
       var failUrl = profile[prefix + '_fallback_fail'];
       var lowUrl = profile[prefix + '_fallback_low'];
-      if (failUrl) out.push(resolveUrl(failUrl));
-      if (lowUrl) out.push(resolveUrl(lowUrl));
+      var potatoUrl = profile[prefix + '_fallback_potato'];
+      if (failUrl) out.push({ url: resolveUrl(failUrl), role: 'fail' });
+      if (lowUrl) out.push({ url: resolveUrl(lowUrl), role: 'low' });
+      if (potatoUrl) out.push({ url: resolveUrl(potatoUrl), role: 'potato' });
       return out;
     }
 
@@ -1537,9 +1591,11 @@
         frames: parseIntOrCap(profile.idle_frame, 45, MAX_FRAMES),
         scale: parseFloatOr(profile.idle_Scale, 1.0),
         scaleLow: parseFloatOr(profile.idle_Scale_Low, 0),
+        scalePotato: parseFloatOr(profile.idle_Scale_potato, 0),
         fallbacks: collectFallbacks('idle')
       };
       if (SHEETS.bodyIdle.scaleLow <= 0) delete SHEETS.bodyIdle.scaleLow;
+      if (SHEETS.bodyIdle.scalePotato <= 0) delete SHEETS.bodyIdle.scalePotato;
       fileMap.bodyIdle = resolveUrl(profile.idle);
       SHEET_OFFSETS.bodyIdle = {
         x: parseOffsetVal(profile.idle_offset_x),
@@ -1552,9 +1608,11 @@
         frames: parseIntOrCap(profile.walk_frame, 45, MAX_FRAMES),
         scale: parseFloatOr(profile.walk_Scale, 1.0),
         scaleLow: parseFloatOr(profile.walk_Scale_Low, 0),
+        scalePotato: parseFloatOr(profile.walk_Scale_potato, 0),
         fallbacks: collectFallbacks('walk')
       };
       if (SHEETS.bodyRunning.scaleLow <= 0) delete SHEETS.bodyRunning.scaleLow;
+      if (SHEETS.bodyRunning.scalePotato <= 0) delete SHEETS.bodyRunning.scalePotato;
       fileMap.bodyRunning = resolveUrl(profile.walk);
       SHEET_OFFSETS.bodyRunning = {
         x: parseOffsetVal(profile.walk_offset_x),
@@ -1567,9 +1625,11 @@
         frames: parseIntOrCap(profile.die_frame, 50, MAX_FRAMES),
         scale: parseFloatOr(profile.die_Scale, 1.0),
         scaleLow: parseFloatOr(profile.die_Scale_Low, 0),
+        scalePotato: parseFloatOr(profile.die_Scale_potato, 0),
         fallbacks: collectFallbacks('die')
       };
       if (SHEETS.deathMiddleLayer.scaleLow <= 0) delete SHEETS.deathMiddleLayer.scaleLow;
+      if (SHEETS.deathMiddleLayer.scalePotato <= 0) delete SHEETS.deathMiddleLayer.scalePotato;
       fileMap.deathMiddleLayer = resolveUrl(profile.die);
       SHEET_OFFSETS.deathMiddleLayer = {
         x: parseOffsetVal(profile.die_offset_x),
@@ -1582,9 +1642,11 @@
         frames: parseIntOrCap(profile.die_idle_frame, 30, MAX_FRAMES),
         scale: parseFloatOr(profile.die_idle_Scale, 1.0),
         scaleLow: parseFloatOr(profile.die_idle_Scale_Low, 0),
+        scalePotato: parseFloatOr(profile.die_idle_Scale_potato, 0),
         fallbacks: collectFallbacks('die_idle')
       };
       if (DIE_IDLE.scaleLow <= 0) delete DIE_IDLE.scaleLow;
+      if (DIE_IDLE.scalePotato <= 0) delete DIE_IDLE.scalePotato;
       SHEETS.dieIdle = DIE_IDLE;
       fileMap.dieIdle = resolveUrl(profile.die_idle);
       SHEET_OFFSETS.dieIdle = {
@@ -1625,8 +1687,7 @@
       if (failed.length > 0) {
         statusEl.textContent = '一部読込失敗: ' + failed.join(' / ');
       } else {
-        statusEl.textContent = 'プロファイル「' + (profile.title || '') + '」を適用しました' +
-          (isLowMode() ? '（low モード）' : '');
+        statusEl.textContent = 'プロファイル「' + (profile.title || '') + '」を適用しました（' + getMode() + '）';
       }
       window.__amiyaBitmaps = sources;
       if (Object.keys(sources).length > 0) {
@@ -1786,13 +1847,13 @@
   var rowMode = makeRow();
   rowMode.appendChild(makeLabel('画質モード'));
   var modeSelect = makeSelect();
-  var optAuto = document.createElement('option'); optAuto.value = 'auto'; optAuto.textContent = '自動';
-  var optHigh = document.createElement('option'); optHigh.value = 'high'; optHigh.textContent = 'High';
-  var optLow = document.createElement('option'); optLow.value = 'low'; optLow.textContent = 'Low';
-  modeSelect.appendChild(optAuto);
-  modeSelect.appendChild(optHigh);
+  var optPotato = document.createElement('option'); optPotato.value = 'potato'; optPotato.textContent = 'Potato (2048)';
+  var optLow = document.createElement('option'); optLow.value = 'low'; optLow.textContent = 'Low (4096)';
+  var optHigh = document.createElement('option'); optHigh.value = 'high'; optHigh.textContent = 'High (8192)';
+  modeSelect.appendChild(optPotato);
   modeSelect.appendChild(optLow);
-  modeSelect.value = modeOverride || 'auto';
+  modeSelect.appendChild(optHigh);
+  modeSelect.value = modeOverride;
   rowMode.appendChild(modeSelect);
   islandProfile.appendChild(rowMode);
 
@@ -1804,25 +1865,47 @@
   islandProfile.appendChild(rowPlayer);
 
   var statusEl = makeStatus();
-  statusEl.textContent = 'プロファイル未読込' + (isLowMode() ? '（low モード）' : '');
+  statusEl.textContent = 'プロファイル未読込（モード: ' + getMode() + '）';
   islandProfile.appendChild(statusEl);
   panel.appendChild(islandProfile);
 
+  // Visual Change ボタン
+  var islandApply = makeIsland();
+  var applyBtn = document.createElement('button');
+  applyBtn.type = 'button';
+  applyBtn.textContent = 'Visual Change';
+  applyBtn.style.cssText = [
+    'width:100%', 'height:32px', 'padding:0 14px',
+    'box-sizing:border-box', 'border:1px solid rgba(30,41,59,0.16)',
+    'border-radius:4px', 'background:rgba(255,255,255,0.55)',
+    'backdrop-filter:blur(2px) saturate(100%)',
+    '-webkit-backdrop-filter:blur(2px) saturate(100%)',
+    'color:#0369a1', 'font-family:"Zen Kurenaido",system-ui,sans-serif',
+    'font-weight:bold', 'font-size:13px', 'cursor:pointer',
+    'transition:background .2s, transform .1s', 'outline:none'
+  ].join(';');
+  applyBtn.addEventListener('mouseenter', function () { applyBtn.style.background = 'rgba(255,255,255,0.75)'; });
+  applyBtn.addEventListener('mouseleave', function () { applyBtn.style.background = 'rgba(255,255,255,0.55)'; applyBtn.style.transform = ''; });
+  applyBtn.addEventListener('mousedown', function () { applyBtn.style.transform = 'scale(0.98)'; });
+  applyBtn.addEventListener('mouseup', function () { applyBtn.style.transform = ''; });
+  applyBtn.addEventListener('focus', function () { applyBtn.style.boxShadow = '0 0 1px 2px #0369a1'; });
+  applyBtn.addEventListener('blur', function () { applyBtn.style.boxShadow = ''; });
+  applyBtn.addEventListener('click', function () {
+    var idx = parseInt(profileSelect.value, 10);
+    if (isNaN(idx)) return;
+    loadProfileAt(idx);
+  });
+  islandApply.appendChild(applyBtn);
+  panel.appendChild(islandApply);
+
+  // モード変更 → 選択のみ、適用はボタン押下時
   modeSelect.addEventListener('change', function () {
     var v = modeSelect.value;
-    modeOverride = (v === 'auto') ? null : v;
-    try {
-      if (modeOverride === null) localStorage.removeItem(MODE_OVERRIDE_KEY);
-      else localStorage.setItem(MODE_OVERRIDE_KEY, modeOverride);
-    } catch (e) {}
-    console.log('[xmiIOL avatar] 画質モード変更: ' + (modeOverride || 'auto') +
-      ' → effective=' + (isLowMode() ? 'low' : 'high'));
-    if (currentAvatar) {
-      applyAvatarProfile(currentAvatar, statusEl);
-    } else {
-      statusEl.textContent = '画質モード: ' + (modeOverride || 'auto') +
-        '（プロファイル未読込）';
-    }
+    if (VALID_MODES.indexOf(v) === -1) return;
+    modeOverride = v;
+    try { localStorage.setItem(MODE_OVERRIDE_KEY, modeOverride); } catch (e) {}
+    console.log('[xmiIOL avatar] 画質モード: ' + modeOverride + '（Visual Change で適用）');
+    statusEl.textContent = 'モード: ' + modeOverride + '（Visual Change で適用）';
   });
 
   function updatePlayerNameDisplay() {
@@ -1882,10 +1965,11 @@
     });
   }
 
+  // プロファイル選択変更 → 選択のみ（Visual Change ボタンで適用）
   profileSelect.addEventListener('change', function () {
     var idx = parseInt(profileSelect.value, 10);
     if (isNaN(idx)) return;
-    loadProfileAt(idx);
+    statusEl.textContent = 'プロファイル選択: ' + profiles[idx].title + '（Visual Change で適用）';
   });
 
   function startInitial() {
@@ -1899,6 +1983,9 @@
       }
     }
     profileSelect.value = String(startIdx);
+    // 初回はデフォルト（最初のプロファイル + Potato モード）で自動適用
+    modeOverride = MODE_POTATO;
+    modeSelect.value = MODE_POTATO;
     loadProfileAt(startIdx);
   }
 
@@ -1980,26 +2067,24 @@
     isKtx2Url: isKtx2Url,
     loadKtx2BaseTexture: loadKtx2BaseTexture,
     loadSpriteSource: loadSpriteSource,
-    isLowEndDevice: function () { return isLowMode(); },
-    getMode: function () { return modeOverride || 'auto'; },
+    getMode: function () { return getMode(); },
     setMode: function (m) {
-      if (m === 'auto' || m === 'high' || m === 'low') {
-        modeOverride = (m === 'auto') ? null : m;
-        modeSelect.value = m;
-        try {
-          if (modeOverride === null) localStorage.removeItem(MODE_OVERRIDE_KEY);
-          else localStorage.setItem(MODE_OVERRIDE_KEY, modeOverride);
-        } catch (e) {}
-        if (currentAvatar) applyAvatarProfile(currentAvatar, statusEl);
-      }
+      if (VALID_MODES.indexOf(m) === -1) return;
+      modeOverride = m;
+      modeSelect.value = m;
+      try { localStorage.setItem(MODE_OVERRIDE_KEY, modeOverride); } catch (e) {}
     },
+    isPotatoMode: isPotatoMode,
+    isLowMode: isLowMode,
+    isHighMode: isHighMode,
     panel: panel,
     destroy: destroyAll,
     spec: {
       allowedSheetSizes: SHEET_SIZES,
       cols: COLS,
       maxFrames: MAX_FRAMES,
-      get lowEndDevice() { return isLowMode(); }
+      modes: VALID_MODES,
+      get mode() { return getMode(); }
     }
   };
 
@@ -2007,9 +2092,9 @@
   // ===== Debug Port (console only) ================================
   // ===================================================================
   window.__xmiIOLAvatarDebug = {
-    version: '1.0.0',
+    version: '1.1.0',
 
-    // ---- 状態ゲッター（常に現在の参照を返す）----
+    // ---- 状態ゲッター ----
     getSHEETS: function () { return SHEETS; },
     getSHEET_OFFSETS: function () { return SHEET_OFFSETS; },
     getCurrentAvatar: function () { return currentAvatar; },
@@ -2019,11 +2104,13 @@
     getSources: function () { return window.__amiyaBitmaps; },
     getDIE_IDLE: function () { return DIE_IDLE; },
     getMyPlayerName: getMyPlayerName,
-    getMode: function () { return modeOverride || 'auto'; },
+    getMode: function () { return getMode(); },
+    isPotatoMode: isPotatoMode,
     isLowMode: isLowMode,
+    isHighMode: isHighMode,
     isKtx2Url: isKtx2Url,
 
-    // ---- 関数エクスポート（手動呼び出し用）----
+    // ---- 関数エクスポート ----
     buildFallbackCandidates: buildFallbackCandidates,
     buildSheetsFromProfile: buildSheetsFromProfile,
     parseAvatarYaml: parseAvatarYaml,
@@ -2035,9 +2122,7 @@
     // ---- 1. 全状態をダンプ ----
     dump: function () {
       var out = {
-        mode: modeOverride || 'auto',
-        effectiveMode: isLowMode() ? 'low' : 'high',
-        LOW_END_DEVICE_AUTO: LOW_END_DEVICE_AUTO,
+        mode: getMode(),
         myPlayerName: getMyPlayerName(),
         sheetKeys: Object.keys(SHEETS),
         SHEET_OFFSETS: SHEET_OFFSETS,
@@ -2048,9 +2133,6 @@
         currentAvatar_keys: currentAvatar ? Object.keys(currentAvatar) : null,
         currentAvatar: currentAvatar,
         loadedProfiles_count: (window.__xmiIOLAvatarLoadedProfiles || []).length,
-        loadedProfiles_keys: (window.__xmiIOLAvatarLoadedProfiles || []).map(function (p) {
-          return p ? Object.keys(p) : null;
-        }),
         sources_loaded: window.__amiyaBitmaps ? Object.keys(window.__amiyaBitmaps) : null,
         injectState: injectState ? {
           alive: injectState.alive,
@@ -2067,8 +2149,8 @@
           frames: SHEETS[k].frames,
           scale: SHEETS[k].scale,
           scaleLow: SHEETS[k].scaleLow,
-          fallbacks: SHEETS[k].fallbacks,
-          fallbacksLen: Array.isArray(SHEETS[k].fallbacks) ? SHEETS[k].fallbacks.length : null
+          scalePotato: SHEETS[k].scalePotato,
+          fallbacks: SHEETS[k].fallbacks
         };
       }
       console.log('[xmiIOL avatar debug] dump:', out);
@@ -2078,6 +2160,7 @@
     // ---- 2. die_idle の集中診断 ----
     testDieIdle: function () {
       console.log('%c===== die_idle diagnosis =====', 'color:#0369a1;font-weight:bold');
+      console.log('[dbg] mode:', getMode());
       console.log('[dbg] SHEETS keys:', Object.keys(SHEETS));
       console.log('[dbg] SHEETS.dieIdle:', SHEETS.dieIdle);
       console.log('[dbg] SHEETS.dieIdle?.fallbacks:', SHEETS.dieIdle && SHEETS.dieIdle.fallbacks);
@@ -2085,27 +2168,28 @@
       console.log('[dbg] currentAvatar:', currentAvatar);
       if (currentAvatar) {
         console.log('[dbg] profile.die_idle:', currentAvatar.die_idle);
-        console.log('[dbg] profile.die_idle_fallback_fail:', currentAvatar.die_idle_fallback_fail);
+        console.log('[dbg] profile.die_idle_fallback_potato:', currentAvatar.die_idle_fallback_potato);
         console.log('[dbg] profile.die_idle_fallback_low:', currentAvatar.die_idle_fallback_low);
-        console.log('[dbg] profile keys:', Object.keys(currentAvatar));
+        console.log('[dbg] profile.die_idle_fallback_fail:', currentAvatar.die_idle_fallback_fail);
+        console.log('[dbg] profile.die_idle_Scale_potato:', currentAvatar.die_idle_Scale_potato);
       }
       if (SHEETS.dieIdle) {
         var c = buildFallbackCandidates(SHEETS.dieIdle.file, 'dieIdle');
         console.log('[dbg] buildFallbackCandidates(dieIdle) =', c);
-        console.log('[dbg] hasLowFallback =',
-          isLowMode() && c.length === 1 && c[0].role === 'low');
       } else {
-        console.log('[dbg] SHEETS.dieIdle が存在しない → 候補が空になり KTX2 失敗');
+        console.log('[dbg] SHEETS.dieIdle が存在しない');
       }
       if (window.__amiyaBitmaps) {
         console.log('[dbg] loaded sources:', Object.keys(window.__amiyaBitmaps));
         console.log('[dbg] dieIdle source:', window.__amiyaBitmaps.dieIdle);
       }
       return {
+        mode: getMode(),
         sheetKeys: Object.keys(SHEETS),
         hasDieIdleSheet: !!SHEETS.dieIdle,
         dieIdleFallbacks: SHEETS.dieIdle && SHEETS.dieIdle.fallbacks,
         profileHasDieIdle: !!(currentAvatar && currentAvatar.die_idle),
+        profileHasDieIdleFallbackPotato: !!(currentAvatar && currentAvatar.die_idle_fallback_potato),
         profileHasDieIdleFallbackLow: !!(currentAvatar && currentAvatar.die_idle_fallback_low),
         profileHasDieIdleFallbackFail: !!(currentAvatar && currentAvatar.die_idle_fallback_fail)
       };
@@ -2122,7 +2206,6 @@
           frames: SHEETS[k].frames,
           fallbacksLen: Array.isArray(SHEETS[k].fallbacks) ? SHEETS[k].fallbacks.length : 0,
           candidates: c,
-          hasLowFallback: isLowMode() && c.length === 1 && c[0].role === 'low',
           loaded: !!(window.__amiyaBitmaps && window.__amiyaBitmaps[k]),
           loadedType: window.__amiyaBitmaps && window.__amiyaBitmaps[k] ? window.__amiyaBitmaps[k].type : null,
           loadedRole: window.__amiyaBitmaps && window.__amiyaBitmaps[k] ? window.__amiyaBitmaps[k].role : null
@@ -2152,15 +2235,6 @@
       var parsed = parseAvatarYaml(text);
       console.log('[dbg] parsed:', parsed);
       console.log('[dbg] keys:', Object.keys(parsed));
-      if (parsed.die_idle === undefined) {
-        console.warn('[dbg] die_idle がパース結果に含まれていない！');
-        var lines = String(text).split(/\r?\n/);
-        lines.forEach(function (line, i) {
-          if (line.indexOf('die_idle') !== -1) {
-            console.log('[dbg] line ' + (i + 1) + ': ' + JSON.stringify(line));
-          }
-        });
-      }
       return parsed;
     },
 
@@ -2185,8 +2259,6 @@
         fresh.url = avatarUrl;
         console.log('[dbg] fresh profile:', fresh);
         console.log('[dbg] fresh keys:', Object.keys(fresh));
-        console.log('[dbg] fresh.die_idle:', fresh.die_idle);
-        console.log('[dbg] fresh.die_idle_fallback_low:', fresh.die_idle_fallback_low);
         applyAvatarProfile(fresh, statusEl);
         return fresh;
       }).catch(function (e) {

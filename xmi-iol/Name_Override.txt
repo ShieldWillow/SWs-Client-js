@@ -106,7 +106,8 @@
       '[class*="shadow-text__HiddenText"]',
       '[class*="shadow-text__Shadow"]',
       '[class*="shadow-text__Text"]',
-      '.xmi-char'
+      '.xmi-char',
+      '.xmi-char *'
     ].join(',');
     return sel + '{font-family:"' + f + '",system-ui,sans-serif !important;}';
   }
@@ -280,6 +281,7 @@
     }
   }
 
+  // ===== 修正点1: splitChars でベースライン・行高・letter-spacing を揃える =====
   function splitChars(el, opts) {
     if (!el) return;
     if (el.getAttribute(SPLIT_ATTR) === '1') return;
@@ -290,6 +292,11 @@
     cleanupCharHandlers(el);
     while (el.firstChild) el.removeChild(el.firstChild);
 
+    // 親の文字間隔を子に二重適用させないため、分割コンテナ側で letter-spacing を保持し、
+    // 子 span ではリセットする（CSS側でも .xmi-char { letter-spacing: 0 } を保証）
+    el.style.letterSpacing = el.style.letterSpacing || '';
+    el.setAttribute('data-xmi-char-split', '1');
+
     for (var i = 0; i < text.length; i++) {
       var ch = text[i];
       var isSpace = (ch === ' ' || ch === '\u3000');
@@ -298,6 +305,12 @@
       span.className = 'xmi-char' + (isSpace ? ' xmi-space' : '');
       span.setAttribute('data-xmi-char-index', String(i));
       span.setAttribute('data-xmi-char-rand', '1');
+
+      // ===== 修正点2: ベースライン揃え・行高継承・文字間隔リセットをインラインでも明示 =====
+      span.style.display = 'inline-block';
+      span.style.verticalAlign = 'baseline';
+      span.style.lineHeight = 'inherit';
+      span.style.letterSpacing = '0';
 
       var rnd = {
         dur: (0.6 + Math.random() * 2.4).toFixed(3),
@@ -321,6 +334,10 @@
 
       var inner = document.createElement('span');
       inner.className = 'xmi-char__inner';
+      inner.style.display = 'inline-block';
+      inner.style.verticalAlign = 'baseline';
+      inner.style.lineHeight = 'inherit';
+      inner.style.letterSpacing = '0';
 
       if (isSpace) {
         inner.textContent = ch;
@@ -329,6 +346,8 @@
         svg.setAttribute('class', 'xmi-char__svg');
         svg.setAttribute('viewBox', '0 0 1 1');
         svg.setAttribute('preserveAspectRatio', 'none');
+        svg.style.display = 'inline-block';
+        svg.style.verticalAlign = 'baseline';
         var txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
         txt.setAttribute('x', '0.5');
         txt.setAttribute('y', '0.85');
@@ -342,6 +361,8 @@
         img.src = opts.charImages[i];
         img.alt = ch;
         img.className = 'xmi-char__img';
+        img.style.display = 'inline-block';
+        img.style.verticalAlign = 'baseline';
         inner.appendChild(img);
       } else {
         inner.textContent = ch;
@@ -358,6 +379,8 @@
         a.rel = 'noopener noreferrer';
         a.style.textDecoration = 'none';
         a.style.color = 'inherit';
+        a.style.display = 'inline-block';
+        a.style.verticalAlign = 'baseline';
         a.appendChild(inner);
         span.appendChild(a);
       } else {
@@ -394,7 +417,12 @@
     measureCharLayout(el);
   }
 
+  // ===== 修正点3: レイアウト計測は本文レイヤー優先。影レイヤーとの二重計測を避ける =====
   function measureCharLayout(container) {
+    // container が shadow-text__Shadow の場合は計測をスキップ（本文レイヤー側で計測）
+    var isShadowLayer = container && container.getAttribute && container.getAttribute('data-xmi-name-part') === 'shadow';
+    if (isShadowLayer) return;
+
     var chars = container.querySelectorAll('.xmi-char');
     charRects = [];
     for (var i = 0; i < chars.length; i++) {
@@ -426,6 +454,7 @@
       while (el.firstChild) el.removeChild(el.firstChild);
       el.textContent = txt;
       el.removeAttribute(SPLIT_ATTR);
+      el.style.letterSpacing = '';
     }
   }
 
@@ -741,6 +770,7 @@
           for (var c = 0; c < parts.text.length; c++) applyNameToEl(parts.text[c]);
         }
         if (needSplit) {
+          // ===== 修正点4: 影レイヤーと本文レイヤーの両方を同じオプションで分割 =====
           for (var d = 0; d < parts.shadow.length; d++) splitChars(parts.shadow[d], currentSplitOpts);
           for (var e = 0; e < parts.text.length; e++) splitChars(parts.text[e], currentSplitOpts);
         }
@@ -862,13 +892,35 @@
     return lines.join('\n');
   }
 
+  // ===== 修正点5: 影と本文のズレを防ぐため、ベースライン補正CSSを常に注入 =====
   function normalizeAnimCss(css) {
     if (!css) return '';
-    return css
+    var normalized = css
       .replace(/\[data-functional-selector="nickname"\]\s+\.xmi-char/g, '.xmi-char')
       .replace(/\[data-xmi-name-part="shadow"\]\s+\.xmi-char/g, '.xmi-char')
       .replace(/\[data-xmi-name-part="text"\]\s+\.xmi-char/g, '.xmi-char')
       .replace(/\[data-xmi-name-part="hidden"\]\s+\.xmi-char/g, '.xmi-char');
+
+    // 文字分割時のベースラインずれ・行高ずれ・letter-spacing二重適用を防ぐ補正
+    normalized += '\n' + [
+      '.xmi-char{',
+      '  display:inline-block !important;',
+      '  vertical-align:baseline !important;',
+      '  line-height:inherit !important;',
+      '  letter-spacing:0 !important;',
+      '}',
+      '.xmi-char__inner{',
+      '  display:inline-block !important;',
+      '  vertical-align:baseline !important;',
+      '  line-height:inherit !important;',
+      '  letter-spacing:0 !important;',
+      '}',
+      '[data-functional-selector="nickname"]{',
+      '  letter-spacing:0.15em;',
+      '}'
+    ].join('\n');
+
+    return normalized;
   }
 
   function applyAnimCss(css, profileKey, profileLabel, vars, pixiTint, split, opts) {
@@ -899,6 +951,7 @@
         var nickEls = document.querySelectorAll('[data-functional-selector="nickname"]');
         for (var i = 0; i < nickEls.length; i++) {
           var root = findShadowRoot(nickEls[i]) || nickEls[i];
+          // measureCharLayout 内で影レイヤーはスキップされる
           measureCharLayout(root);
         }
       }

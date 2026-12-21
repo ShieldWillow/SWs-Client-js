@@ -1,74 +1,83 @@
-default: "elegant_grace"
+default: "elegant_grace_stable"
 
 profiles:
-  "elegant_grace":
-    label: "気品ある優雅さ"
-    split: true
-    font: "Shippori Mincho B1"
-    vars:
-      base_color: "#2c3e50"
-      highlight_color: "#8da9b8"
-    css: |
-      /* 
-       * ニックネーム全体の基盤スタイル
-       */
-      [data-functional-selector="nickname"] {
-        font-family: "Shippori Mincho B1", serif;
-        font-weight: 400;
-        letter-spacing: 0.15em;
-        color: var(--xmi-name-base-color);
-        text-shadow: 
-          0 1px 2px rgba(0, 0, 0, 0.1),
-          0 0 10px rgba(141, 169, 184, 0.1);
-      }
+    "elegant_grace_stable":
+        label: "気品ある優雅さ(安定版)"
+        split: true
+        font: "Shippori Mincho B1"
+        vars:
+            base_color: "#2c3e50"   # 深い藍墨色
+            highlight_color: "#8da9b8" # 淡い銀青色
+            shadow_offset_x: "0px"
+            shadow_offset_y: "2px"
+            shadow_blur: "3px"
+        css: |
+              /* 
+               * 共通基盤: メインテキストと影テキストの両方に適用される親要素
+               * ズレ防止のため、フォント設定とアライメントを厳格に固定
+               */
+              [data-functional-selector="nickname"],
+              [data-xmi-name-part="shadow"],
+              [data-xmi-name-part="text"] {
+                font-family: "Shippori Mincho B1", serif !important;
+                font-weight: 400;
+                letter-spacing: 0.1em; /* 少し控えめにして幅の安定性を高める */
+                line-height: 1.5;      // 行の高さを固定して縦方向のズレを防止
+                text-rendering: optimizeLegibility;
+                -webkit-font-smoothing: antialiased;
+              }
 
-      /* 
-       * 文字ごとの分割要素 (.xmi-char)
-       * ルールに従い display: inline-block を必須とする
-       */
-      .xmi-char {
-        display: inline-block;
-        position: relative;
-        transition: transform 0.3s ease-out, opacity 0.3s ease-out;
-        
-        /* ゆっくりとした上下浮遊と微細な光沢変化 */
-        animation: 
-          elegant_float 6s ease-in-out infinite,
-          elegant_shimmer 8s ease-in-out infinite;
-        
-        /* インデックスに応じて遅延をかけ、波のような動きにする */
-        animation-delay: calc(var(--xmi-char-index, 0) * -0.3s);
-      }
+              /* 
+               * 文字ごと (.xmi-char) のスタイル
+               * display: inline-block は必須だが、vertical-align を baseline に固定することで
+               * メインと影のベースラインが一致し、ズレなくなります。
+               */
+              .xmi-char {
+                display: inline-block;
+                position: relative;
+                vertical-align: baseline; /* 重要: ベースライン揃え */
+                
+                /* GPUアクセラレーションとフリッカー防止 */
+                will-change: transform, opacity;
+                backface-visibility: hidden;
+                -webkit-backface-visibility: hidden;
+                
+                /* ゆっくりとした上下浮遊 */
+                animation: elegant_float_synced 6s ease-in-out infinite;
+                
+                /* インデックスに応じた遅延 (波状の動き) */
+                animation-delay: calc(var(--xmi-char-index, 0) * -0.3s);
+              }
 
-      /* ホバー時のインタラクション：わずかに持ち上げる */
-      .xmi-char:hover {
-        transform: translateY(-4px) scale(1.05);
-        color: var(--xmi-name-highlight-color);
-        z-index: 10;
-      }
+              /* 
+               * ホバー時のインタラクション
+               * transform-origin を中心にすることで、拡大縮小時の位置ズレを最小限に抑える
+               */
+              .xmi-char:hover {
+                color: var(--xmi-name-highlight-color);
+                transform: scale(1.05);
+                z-index: 10;
+              }
 
-      /* 
-       * キーフレーム定義
-       */
-      
-      /* 1. 静かな浮遊 (Vertical Float) */
-      @keyframes elegant_float {
-        0%, 100% {
-          transform: translateY(0px);
-          opacity: 0.95;
-        }
-        50% {
-          transform: translateY(-3px);
-          opacity: 1;
-        }
-      }
-
-      /* 2. 光沢の移動 (Subtle Shimmer via Color Shift) */
-      @keyframes elegant_shimmer {
-        0%, 100% {
-          color: var(--xmi-name-base-color);
-        }
-        50% {
-          color: var(--xmi-name-highlight-color);
-        }
-      }
+              /* 
+               * キーフレーム: 完全同期された浮遊
+               * translateY のみに絞ることで、回転やスケーリングに伴う複雑な座標計算ズレを回避
+               */
+              @keyframes elegant_float_synced {
+                0%, 100% {
+                  transform: translateY(0px);
+                  opacity: 0.95;
+                }
+                50% {
+                  transform: translateY(-2px); /* 振幅を小さくして安定性重視 */
+                  opacity: 1;
+                }
+              }
+              
+              /* 
+               * 影レイヤー専用の微調整 (必要に応じて)
+               * もしそれでも影だけが薄すぎる/濃すぎる場合はここで調整
+               */
+              [data-xmi-name-part="shadow"] .xmi-char {
+                 opacity: 0.6; /* 影は少し透明にする */
+              }

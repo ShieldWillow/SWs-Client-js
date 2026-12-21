@@ -1,61 +1,58 @@
-  "elegant_breath":
-    label: "気品ある呼吸"
+default: "elegant_grace"
+
+profiles:
+  "elegant_grace":
+    label: "気品ある優雅さ"
     split: true
-    font: "Shippori Mincho B1" # または "Zen Old Mincho" など、好みの高級感のある明朝体を指定
+    font: "Shippori Mincho B1"
     vars:
-      accent: "#2c3e50"       # 深い藍墨色
-      glow: "#8da9b8"         # 淡い銀青色
+      base_color: "#2c3e50"
+      highlight_color: "#8da9b8"
     css: |
-      /* ニックネーム全体の基盤設定 */
+      /* 
+       * ニックネーム全体の基盤スタイル
+       */
       [data-functional-selector="nickname"] {
         font-family: "Shippori Mincho B1", serif;
         font-weight: 400;
-        letter-spacing: 0.1em; /* 字間を広げて余白を作る */
-        color: transparent;
-        -webkit-text-fill-color: transparent;
-        
-        /* 背景グラデーションで質感を出す */
-        background-image: linear-gradient(
-          135deg,
-          var(--xmi-name-accent) 0%,
-          var(--xmi-name-glow) 50%,
-          var(--xmi-name-accent) 100%
-        );
-        background-size: 200% 200%;
-        -webkit-background-clip: text;
-        background-clip: text;
-        
-        /* 初期状態での影 */
+        letter-spacing: 0.15em;
+        color: var(--xmi-name-base-color);
         text-shadow: 
-          0 0 4px rgba(141, 169, 184, 0.3),
-          0 2px 4px rgba(44, 62, 80, 0.2);
+          0 1px 2px rgba(0, 0, 0, 0.1),
+          0 0 10px rgba(141, 169, 184, 0.1);
       }
 
-      /* 文字ごとのアニメーション */
+      /* 
+       * 文字ごとの分割要素 (.xmi-char)
+       * ルールに従い display: inline-block を必須とする
+       */
       .xmi-char {
         display: inline-block;
         position: relative;
+        transition: transform 0.3s ease-out, opacity 0.3s ease-out;
         
-        /* ゆっくりとした上下動 (Float) */
+        /* ゆっくりとした上下浮遊と微細な光沢変化 */
         animation: 
-          elegant-float 6s ease-in-out infinite,
-          elegant-shimmer 8s ease-in-out infinite;
-          
-        /* インデックスに基づく遅延で波のように動かす */
-        animation-delay: calc(var(--xmi-char-index, 0) * -0.4s);
+          elegant_float 6s ease-in-out infinite,
+          elegant_shimmer 8s ease-in-out infinite;
         
-        /* ホバー時のわずかな拡大（オプション） */
-        transition: transform 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+        /* インデックスに応じて遅延をかけ、波のような動きにする */
+        animation-delay: calc(var(--xmi-char-index, 0) * -0.3s);
       }
 
+      /* ホバー時のインタラクション：わずかに持ち上げる */
       .xmi-char:hover {
-        transform: translateY(-2px) scale(1.05);
+        transform: translateY(-4px) scale(1.05);
+        color: var(--xmi-name-highlight-color);
+        z-index: 10;
       }
 
-      /* キーフレーム定義 */
+      /* 
+       * キーフレーム定義
+       */
       
-      /* 1. 静かな浮遊 */
-      @keyframes elegant-float {
+      /* 1. 静かな浮遊 (Vertical Float) */
+      @keyframes elegant_float {
         0%, 100% {
           transform: translateY(0px);
           opacity: 0.95;
@@ -66,15 +63,12 @@
         }
       }
 
-      /* 2. 光沢の移動 (Shimmer) */
-      @keyframes elegant-shimmer {
-        0% {
-          background-position: 0% 50%;
+      /* 2. 光沢の移動 (Subtle Shimmer via Color Shift) */
+      @keyframes elegant_shimmer {
+        0%, 100% {
+          color: var(--xmi-name-base-color);
         }
         50% {
-          background-position: 100% 50%;
-        }
-        100% {
-          background-position: 0% 50%;
+          color: var(--xmi-name-highlight-color);
         }
       }

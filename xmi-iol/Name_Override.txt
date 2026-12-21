@@ -335,8 +335,6 @@
     return lines.join('\n');
   }
 
-  // プロファイルCSSのセレクタを .xmi-char 単体に正規化し、
-  // アニメーションが確実に適用されるようにする
   function normalizeAnimCss(css) {
     if (!css) return '';
     return css

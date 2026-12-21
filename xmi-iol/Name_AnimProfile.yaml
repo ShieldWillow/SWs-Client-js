@@ -1,188 +1,66 @@
 profiles:
-  "ink_sumi_live_sync":
-    label: "水墨画(活気・青墨・影同期)"
-    split: true # ★文字ごとの微細な揺れを出すため分割はONにするが、影層にも個別に当てる
-    font: "Yuji Syuku"
+  "elegant_flow":
+    label: "エレガントフロー"
+    split: true
+    font: "Zen Kurenaido"
     vars:
-      ink-paper: "#f8fafc"   # 紙の色 (Slate-50)
-      ink-light: "#cbd5e1"   # 薄い青灰 (Slate-300)
-      ink-mid: "#475569"     # 中程度の青墨 (Slate-600)
-      ink-dark: "#0f172a"    # 濃い青墨 (Slate-900)
-      ink-deep: "#020617"    # ほぼ黒 (Slate-950)
+      base_hue: 240       # ベース色相（青系統）
+      hue_shift: 40       # 文字ごとの色相シフト幅
+      glow_intensity: 0.6 # グローの強さ調整
     css: |
-      /* 
-       * 1. 墨の流れを表す背景アニメーション
-       * background-position を動かして、グラデーションが流れるように見せる
-       */
-      @keyframes xmiInkFlow {
-        0% {
-          background-position: 0% 50%;
-        }
-        50% {
-          background-position: 100% 50%;
-        }
-        100% {
-          background-position: 0% 50%;
-        }
+      /* ベーススタイル */
+      [data-functional-selector="nickname"] {
+        font-weight: bold;
+        letter-spacing: 0.15em;
+        line-height: 1.4;
       }
 
-      /* 
-       * 2. 筆圧による形の変形 (Transform)
-       * skewX で払い、scaleY で厚み、rotate で手ブレ
-       * ランダム変数 --xmi-char-amp, --xmi-char-dir を利用して個性的な動きに
-       */
-      @keyframes xmiBrushPressure {
-        0%, 100% {
-          transform: 
-            translateY(0px) 
-            rotate(calc(var(--xmi-char-rot, 0deg) * 0.3)) 
-            skewX(0deg) 
-            scaleY(1);
-        }
-        25% {
-          /* 書き始め：押し付けで太くなる */
-          transform: 
-            translateY(calc(var(--xmi-char-amp, 1) * -0.8px)) 
-            rotate(calc(var(--xmi-char-rot, 0deg) * 0.8)) 
-            skewX(calc(var(--xmi-char-dir, 1) * 1.5deg)) 
-            scaleY(1.06);
-        }
-        50% {
-          /* 中盤：引き抜きで細くなり、横に走る */
-          transform: 
-            translateY(calc(var(--xmi-char-amp, 1) * 0.5px)) 
-            rotate(calc(var(--xmi-char-rot, 0deg) * -0.5)) 
-            skewX(calc(var(--xmi-char-dir, 1) * -2.5deg)) 
-            scaleY(0.94);
-        }
-        75% {
-          /* 収束：余韻で再びわずかに太る */
-          transform: 
-            translateY(calc(var(--xmi-char-amp, 1) * -0.3px)) 
-            rotate(calc(var(--xmi-char-rot, 0deg) * 0.2)) 
-            skewX(calc(var(--xmi-char-dir, 1) * 0.5deg)) 
-            scaleY(1.02);
-        }
-      }
-
-      /* 
-       * 3. 墨の質感変化 (Filter & Text-Shadow)
-       * blur で滲みを、contrast で濃淡を、text-shadow で立体感を出す
-       */
-      @keyframes xmiInkTexture {
-        0%, 100% {
-          filter: contrast(1.1) brightness(0.95) blur(0px);
-          text-shadow: 
-            0 0 1px rgba(15, 23, 42, 0.6),
-            0 1px 2px rgba(15, 23, 42, 0.3);
-        }
-        50% {
-          /* 中心部がくっきりとし、周囲がわずかに滲む瞬間を作る */
-          filter: contrast(1.3) brightness(1.05) blur(0.2px);
-          text-shadow: 
-            0 0 0.5px rgba(15, 23, 42, 0.9),
-            0 2px 4px rgba(15, 23, 42, 0.5),
-            inset 0 0 1px rgba(255, 255, 255, 0.1);
-        }
-      }
-
-      /* 
-       * ★核心: テキスト層 ([data-xmi-name-part="text"]) への適用
-       * .xmi-char は正規化されるため、ここでは直接セレクタを使うか、
-       * .xmi-char 自体にスタイルを当てます。
-       * ルール上、[data-xmi-name-part="text"] .xmi-char は .xmi-char に正規化されます。
-       * そのため、.xmi-char に書けばテキスト層に効きます。
-       */
+      /* 文字ごとのスタイル */
       .xmi-char {
         display: inline-block;
-        font-family: "Yuji Syuku", serif;
-        font-weight: 400;
-        
-        /* テキスト自体を透明にし、背景画像で塗りつぶす */
-        color: transparent;
-        -webkit-text-fill-color: transparent;
+        position: relative;
         
         /* 
-         * 青みを帯びた墨色のグラデーション
-         * 白(紙) -> 薄青 -> 中青 -> 濃青墨 -> 黒 へ続く
-         * size を大きくして position 移動で流れるようにする
-         */
-        background-image: linear-gradient(
-          90deg,
-          var(--xmi-name-ink-paper) 0%,
-          var(--xmi-name-ink-light) 20%,
-          var(--xmi-name-ink-mid) 40%,
-          var(--xmi-name-ink-dark) 60%,
-          var(--xmi-name-ink-deep) 80%,
-          var(--xmi-name-ink-dark) 90%,
-          var(--xmi-name-ink-paper) 100%
-        );
+          色計算: 
+          ベース hue + (index * shift / 10) で、左から右へ緩やかに色が変化する 
+        */
+        --local-hue: calc(var(--xmi-name-base_hue, 240) + (var(--xmi-char-index, 0) * var(--xmi-name-hue_shift, 40) / 10));
         
-        background-size: 300% 100%;
-        background-repeat: no-repeat;
-        background-blend-mode: normal;
-        background-clip: text;
-        -webkit-background-clip: text;
-
-        /* アニメーション適用 */
-        animation:
-          xmiInkFlow calc(var(--xmi-char-dur, 3s) * 1.5) ease-in-out infinite,
-          xmiBrushPressure var(--xmi-char-dur, 3s) cubic-bezier(0.4, 0, 0.2, 1) infinite,
-          xmiInkTexture calc(var(--xmi-char-dur, 3s) * 1.2) ease-in-out infinite;
-
-        /* 
-         * 遅延の設定
-         * index に基づく波打つ動き + ランダム遅延で不規則性を加算
-         */
-        animation-delay:
-          calc(var(--xmi-char-index, 0) * -0.1s + var(--xmi-char-delay, 0s)),
-          calc(var(--xmi-char-index, 0) * -0.15s + var(--xmi-char-delay, 0s)),
-          calc(var(--xmi-char-index, 0) * -0.12s + var(--xmi-char-delay, 0s));
-
-        transform-origin: center bottom;
+        color: hsl(var(--local-hue), 70%, 80%);
+        
+        /* アニメーション設定 */
+        animation: xmiElegantFloat var(--xmi-char-dur, 2s) ease-in-out infinite alternate;
+        
+        /* インデックスに基づく遅延で波を作る */
+        animation-delay: calc(var(--xmi-char-index, 0) * -0.15s);
+        
+        /* ソフトグロー効果 */
+        text-shadow: 
+          0 0 calc(4px * var(--xmi-char-glow, 1)) hsla(var(--local-hue), 80%, 60%, var(--xmi-name-glow_intensity, 0.6)),
+          0 0 calc(10px * var(--xmi-char-glow, 1)) hsla(var(--local-hue), 80%, 50%, 0.3);
+          
+        transition: transform 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94), filter 0.3s ease;
       }
 
-      /* 
-       * ★重要: 影層 ([data-xmi-name-part="shadow"]) への適用
-       * shadow-text の影レイヤーには .xmi-char が付与されない場合があるため、
-       * 明示的にセレクタを指定して同じアニメーションを当てます。
-       * これにより、影も文字と一緒に揺れ、ズレが発生しません。
-       */
-      [data-xmi-name-part="shadow"] {
-        /* 影層自体も .xmi-char と同じ構造を持つとは限らないため、
-           ここでは親要素または兄弟要素として扱われることが多いです。
-           しかし、split:true 時、shadow層の中身も span.xmi-char になる可能性があります。
-           
-           ルール書の正規化仕様によると:
-           [data-xmi-name-part="shadow"] .xmi-char → .xmi-char に置換
-           
-           つまり、.xmi-char に書いたスタイルは shadow 層内の文字にも適用されます。
-           ただし、background-clip: text は影層では視覚的に意味を持たないかもしれません。
-           
-           そこで、影層に対しては「色の変化」ではなく「位置・形状の変形」のみを強調し、
-           影としての濃度は text-shadow や opacity で調整するのが自然です。
-           
-           しかし、前回のデバッグで「影が消える/ずれる」問題があったため、
-           ここではあえて .xmi-char と同じ transform/animation を適用し、
-           影レイヤーそのものが動くことを保証します。
-        */
-        
-        /* もし shadow 層内に .xmi-char が生成されるなら、上記の .xmi-char 定義でカバーされます。
-           もし shadow 層自体がブロック要素として動く必要があるなら、以下を追加します。 */
-        
-        /* 保険として、shadow 層全体の transform も同期させる（必要に応じてコメント解除） */
-        /* 
-        animation:
-          xmiBrushPressure var(--xmi-char-dur, 3s) cubic-bezier(0.4, 0, 0.2, 1) infinite;
-        animation-delay: calc(var(--xmi-char-index, 0) * -0.15s + var(--xmi-char-delay, 0s));
-        */
+      /* ホバー時のインタラクション（任意） */
+      .xmi-char:hover {
+        filter: brightness(1.2) drop-shadow(0 0 8px rgba(255, 255, 255, 0.5));
+        transform: translateY(-2px) scale(1.05);
+        z-index: 10;
       }
-      
-      /* スペース文字の処理 */
-      .xmi-char.xmi-space {
-        background-image: none;
-        color: inherit;
-        -webkit-text-fill-color: currentColor;
-        animation: none;
-        text-shadow: none;
+
+      /* キーフレーム定義 */
+      @keyframes xmiElegantFloat {
+        0% {
+          transform: translateY(0px) rotate(calc(var(--xmi-char-dir, 1) * 1deg));
+          opacity: 0.85;
+        }
+        50% {
+          transform: translateY(calc(var(--xmi-char-amp, 1) * -4px)) rotate(calc(var(--xmi-char-dir, 1) * 2deg));
+          opacity: 1;
+        }
+        100% {
+          transform: translateY(0px) rotate(calc(var(--xmi-char-dir, 1) * 1deg));
+          opacity: 0.85;
+        }
       }

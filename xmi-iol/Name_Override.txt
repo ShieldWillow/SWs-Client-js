@@ -34,18 +34,25 @@
   var currentAnimSplit = false;
   var cachedAnimCfg = null;
 
-  function ensureFontLink() {
-    var link = document.getElementById('xmiIOLFont');
-    if (!link) {
-      link = document.createElement('link');
-      link.id = 'xmiIOLFont';
-      link.rel = 'stylesheet';
-      link.href = 'https://fonts.googleapis.com/css2?family=Zen+Kurenaido&display=swap';
-      document.head.appendChild(link);
-    }
-    return link;
+  // ---- フォント ----
+  function ensureGoogleFont(family) {
+    if (!family) return;
+    var cleanName = String(family).trim().replace(/^["']|["']$/g, '');
+    if (!cleanName) return;
+    var id = 'xmiIOLFont_' + cleanName.replace(/[^a-zA-Z0-9]/g, '_');
+    if (document.getElementById(id)) return;
+    var link = document.createElement('link');
+    link.id = id;
+    link.rel = 'stylesheet';
+    link.href = 'https://fonts.googleapis.com/css2?family=' +
+      cleanName.replace(/\s+/g, '+') + '&display=swap';
+    document.head.appendChild(link);
   }
-  ensureFontLink();
+
+  function ensureDefaultFont() {
+    ensureGoogleFont('Zen Kurenaido');
+  }
+  ensureDefaultFont();
 
   function loadDisplayName() {
     try {
@@ -150,10 +157,7 @@
     var txt = normalizeText(el);
     var marked = el.getAttribute(MARK_ATTR) === '1';
     if (txt === DISPLAY_NAME) { if (!marked) el.setAttribute(MARK_ATTR, '1'); return; }
-    if (!ORIGINAL_NAME && txt) {
-      // ORIGINAL_NAME 未取得なら現在のテキストを元の名前として扱う
-      ORIGINAL_NAME = txt;
-    }
+    if (!ORIGINAL_NAME && txt) ORIGINAL_NAME = txt;
     if (txt === ORIGINAL_NAME || marked) {
       el.textContent = DISPLAY_NAME;
       el.setAttribute(MARK_ATTR, '1');
@@ -191,7 +195,7 @@
   function findShadowRoot(nickEl) {
     var root = nickEl.parentElement;
     while (root && !/shadow-text__Container/.test(root.className || '')) root = root.parentElement;
-    return root || null; // 見つからなければ null
+    return root || null;
   }
 
   function splitChars(el) {
@@ -233,7 +237,6 @@
       var nick = nickEls[i];
       var root = findShadowRoot(nick);
       if (root) {
-        // shadow-text__Container がある場合：3つのパーツを処理
         var parts = collectShadowTextParts(root);
         if (namesReady) {
           for (var a = 0; a < parts.hidden.length; a++) applyNameToEl(parts.hidden[a]);
@@ -245,7 +248,6 @@
           for (var e = 0; e < parts.text.length; e++) splitChars(parts.text[e]);
         }
       } else {
-        // shadow-text__Container がない場合：nick 自身を直接処理
         if (namesReady) applyNameToEl(nick);
         if (needSplit) splitChars(nick);
       }
@@ -259,10 +261,7 @@
     (function traverseAndReplace(node) {
       if (!node) return;
       if (typeof node.text === 'string') {
-        // ORIGINAL_NAME 未取得なら現在のテキストを元の名前として扱う
-        if (!ORIGINAL_NAME && node.text) {
-          ORIGINAL_NAME = node.text;
-        }
+        if (!ORIGINAL_NAME && node.text) ORIGINAL_NAME = node.text;
         if (node.text === ORIGINAL_NAME) {
           node.text = DISPLAY_NAME;
           node.__xmiNameOverride = true;
@@ -454,14 +453,32 @@
     });
   }
 
+  function preloadFontsFromCfg(cfg) {
+    if (!cfg) return;
+    if (cfg.font) ensureGoogleFont(cfg.font);
+    if (Array.isArray(cfg.fonts)) {
+      for (var i = 0; i < cfg.fonts.length; i++) ensureGoogleFont(cfg.fonts[i]);
+    }
+    if (cfg.profiles && typeof cfg.profiles === 'object') {
+      var keys = Object.keys(cfg.profiles);
+      for (var k = 0; k < keys.length; k++) {
+        var e = cfg.profiles[keys[k]];
+        if (e && typeof e === 'object' && e.font) ensureGoogleFont(e.font);
+      }
+    }
+  }
+
   function applyAnimProfile(profileKey) {
     return fetchAnimProfile().then(function (cfg) {
+      preloadFontsFromCfg(cfg);
       var css = '';
       var key = profileKey || cfg.default || '';
       var vars = (cfg.vars && typeof cfg.vars === 'object') ? cfg.vars : {};
       var split = (cfg.split === true || cfg.split === 'true');
       var pixiTint = (cfg.pixiTint !== undefined) ? cfg.pixiTint : null;
       var label = key;
+      var fontFamily = cfg.font ? String(cfg.font) : null;
+
       if (cfg.profiles && typeof cfg.profiles === 'object') {
         if (!key) key = Object.keys(cfg.profiles)[0];
         var entry = key ? cfg.profiles[key] : null;
@@ -473,17 +490,21 @@
             if (entry.vars && typeof entry.vars === 'object') vars = Object.assign({}, vars, entry.vars);
             if (entry.split === true || entry.split === 'true') split = true;
             if (entry.pixiTint !== undefined) pixiTint = entry.pixiTint;
+            if (entry.font) fontFamily = String(entry.font);
           }
         }
       } else if (cfg.css) {
         css = String(cfg.css);
       }
+
+      if (fontFamily) ensureGoogleFont(fontFamily);
+
       if (!css) {
         clearAnimCss();
         return { applied: false, name: key, label: label };
       }
       applyAnimCss(css, key, label, vars, pixiTint, split);
-      return { applied: true, name: key, label: label, split: split };
+      return { applied: true, name: key, label: label, split: split, font: fontFamily };
     }).catch(function (err) {
       console.warn('[NameOverride] anim profile load failed:', err);
       return { applied: false, error: String(err && err.message ? err.message : err) };
@@ -520,6 +541,7 @@
     isInitialized = false;
   }
 
+  // ---- UI ----
   var panel = window.xmiIOL.addTab('name-override', 'Name Override');
   panel.style.cssText = [
     'display:flex', 'flex-direction:column', 'gap:8px', 'padding:8px',
@@ -692,6 +714,7 @@
   function loadAnimProfilesOnce() {
     animStatus.textContent = '読込中...';
     return fetchAnimProfile(true).then(function (cfg) {
+      preloadFontsFromCfg(cfg);
       animSelect.innerHTML = '';
       var optNone = document.createElement('option');
       optNone.value = '';

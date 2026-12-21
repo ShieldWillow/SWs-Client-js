@@ -2,6 +2,7 @@ profiles:
   "elegant_sync":
     label: "エレガントシンク"
     split: true
+    syncShadow: true
     font: "Zen Kurenaido"
     vars:
       base_hue: 240       # ベース色相（青系）
@@ -37,6 +38,8 @@ profiles:
           3. アニメーション設定 
           ランダムな周期 (--xmi-char-dur) と振幅 (--xmi-char-amp) を使用し、
           各文字が微妙に異なるタイミングで浮遊するようにします。
+          ※ syncShadow: true のため、この animation は本体層にのみ適用され、
+            影層では !important により無効化されます（位置は固定またはオフセットのみ）。
         */
         animation: xmiFloatSync var(--xmi-char-dur, 2s) ease-in-out infinite alternate;
         
@@ -75,4 +78,14 @@ profiles:
           transform: translateY(0px) rotate(calc(var(--xmi-char-dir, 1) * 1deg));
           opacity: 0.9;
         }
+      }
+      
+      /* 
+        影同期のためのオフセット定義（オプション）
+        syncShadow: true の場合、影は本体のベース位置 + dx/dy に配置されます。
+        デフォルトでは 0px なので完全重なりですが、必要ならここで調整できます。
+      */
+      :root {
+        --xmi-shadow-dx: 0px;
+        --xmi-shadow-dy: 0px;
       }

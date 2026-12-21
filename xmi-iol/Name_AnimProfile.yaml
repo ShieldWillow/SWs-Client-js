@@ -1,91 +1,80 @@
-profiles:
-  "elegant_sync":
-    label: "エレガントシンク"
+  "elegant_breath":
+    label: "気品ある呼吸"
     split: true
-    syncShadow: true
-    font: "Zen Kurenaido"
+    font: "Shippori Mincho B1" # または "Zen Old Mincho" など、好みの高級感のある明朝体を指定
     vars:
-      base_hue: 240       # ベース色相（青系）
-      hue_range: 60       # 色相の振れ幅
-      glow_alpha: 0.5     # 影の不透明度調整
+      accent: "#2c3e50"       # 深い藍墨色
+      glow: "#8da9b8"         # 淡い銀青色
     css: |
-      /* 
-        重要: display: inline-block は transform を効かせるために必須です。
-        これにより、文字とその text-shadow が一体となって動くようになります。
-      */
+      /* ニックネーム全体の基盤設定 */
+      [data-functional-selector="nickname"] {
+        font-family: "Shippori Mincho B1", serif;
+        font-weight: 400;
+        letter-spacing: 0.1em; /* 字間を広げて余白を作る */
+        color: transparent;
+        -webkit-text-fill-color: transparent;
+        
+        /* 背景グラデーションで質感を出す */
+        background-image: linear-gradient(
+          135deg,
+          var(--xmi-name-accent) 0%,
+          var(--xmi-name-glow) 50%,
+          var(--xmi-name-accent) 100%
+        );
+        background-size: 200% 200%;
+        -webkit-background-clip: text;
+        background-clip: text;
+        
+        /* 初期状態での影 */
+        text-shadow: 
+          0 0 4px rgba(141, 169, 184, 0.3),
+          0 2px 4px rgba(44, 62, 80, 0.2);
+      }
+
+      /* 文字ごとのアニメーション */
       .xmi-char {
         display: inline-block;
         position: relative;
         
-        /* 
-          1. 色の計算 
-          インデックスに応じて色相をずらし、左から右へグラデーションのように見せます。
-          ランダムな --xmi-char-hue は使わず、制御された美しさを目指します。
-        */
-        --local-hue: calc(var(--xmi-name-base_hue, 240) + (var(--xmi-char-index, 0) * var(--xmi-name-hue_range, 60) / 10));
-        color: hsl(var(--local-hue), 80%, 75%);
-        
-        /* 
-          2. 影の設定 
-          同じ --local-hue を使用することで、文字の色と影の色が一致します。
-          ランダムな --xmi-char-glow で輝度の強弱をつけ、立体感を演出します。
-        */
-        text-shadow: 
-          0 0 calc(4px * var(--xmi-char-glow, 1)) hsla(var(--local-hue), 90%, 60%, var(--xmi-name-glow_alpha, 0.5)),
-          0 0 calc(10px * var(--xmi-char-glow, 1)) hsla(var(--local-hue), 90%, 50%, 0.3);
+        /* ゆっくりとした上下動 (Float) */
+        animation: 
+          elegant-float 6s ease-in-out infinite,
+          elegant-shimmer 8s ease-in-out infinite;
           
-        /* 
-          3. アニメーション設定 
-          ランダムな周期 (--xmi-char-dur) と振幅 (--xmi-char-amp) を使用し、
-          各文字が微妙に異なるタイミングで浮遊するようにします。
-          ※ syncShadow: true のため、この animation は本体層にのみ適用され、
-            影層では !important により無効化されます（位置は固定またはオフセットのみ）。
-        */
-        animation: xmiFloatSync var(--xmi-char-dur, 2s) ease-in-out infinite alternate;
+        /* インデックスに基づく遅延で波のように動かす */
+        animation-delay: calc(var(--xmi-char-index, 0) * -0.4s);
         
-        /* 
-          4. 波状の効果 
-          インデックスに基づき遅延を与え、左端から右端へ滑らかに伝わる波動を作ります。
-        */
-        animation-delay: calc(var(--xmi-char-index, 0) * -0.15s);
-        
-        /* ホバー時のインタラクション（任意） */
-        transition: filter 0.3s ease, transform 0.3s ease;
+        /* ホバー時のわずかな拡大（オプション） */
+        transition: transform 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
       }
 
       .xmi-char:hover {
-        filter: brightness(1.2) drop-shadow(0 0 5px rgba(255, 255, 255, 0.8));
         transform: translateY(-2px) scale(1.05);
-        z-index: 10;
       }
 
-      /* 
-        キーフレーム定義 
-        translateY と rotate を組み合わせることで、重力を感じさせない軽やかな動きを実現します。
-        文字と影はこの transform を共有するため、常に位置が一致します。
-      */
-      @keyframes xmiFloatSync {
-        0% {
-          transform: translateY(0px) rotate(calc(var(--xmi-char-dir, 1) * 1deg));
-          opacity: 0.9;
+      /* キーフレーム定義 */
+      
+      /* 1. 静かな浮遊 */
+      @keyframes elegant-float {
+        0%, 100% {
+          transform: translateY(0px);
+          opacity: 0.95;
         }
         50% {
-          /* ランダムな振幅で上下に揺れる */
-          transform: translateY(calc(var(--xmi-char-amp, 1) * -4px)) rotate(calc(var(--xmi-char-dir, 1) * 3deg));
+          transform: translateY(-3px);
           opacity: 1;
         }
-        100% {
-          transform: translateY(0px) rotate(calc(var(--xmi-char-dir, 1) * 1deg));
-          opacity: 0.9;
-        }
       }
-      
-      /* 
-        影同期のためのオフセット定義（オプション）
-        syncShadow: true の場合、影は本体のベース位置 + dx/dy に配置されます。
-        デフォルトでは 0px なので完全重なりですが、必要ならここで調整できます。
-      */
-      :root {
-        --xmi-shadow-dx: 0px;
-        --xmi-shadow-dy: 0px;
+
+      /* 2. 光沢の移動 (Shimmer) */
+      @keyframes elegant-shimmer {
+        0% {
+          background-position: 0% 50%;
+        }
+        50% {
+          background-position: 100% 50%;
+        }
+        100% {
+          background-position: 0% 50%;
+        }
       }

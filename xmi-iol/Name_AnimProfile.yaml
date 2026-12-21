@@ -1,83 +1,67 @@
-default: "elegant_grace_stable"
+default: "elegant_stable"
 
 profiles:
-    "elegant_grace_stable":
-        label: "気品ある優雅さ(安定版)"
+    "elegant_stable":
+        label: "気品ある安定(色変化のみ)"
         split: true
         font: "Shippori Mincho B1"
         vars:
-            base_color: "#2c3e50"   # 深い藍墨色
+            base_color: "#2c3e50"      # 深い藍墨色
             highlight_color: "#8da9b8" # 淡い銀青色
-            shadow_offset_x: "0px"
-            shadow_offset_y: "2px"
-            shadow_blur: "3px"
+            glow_color: "#aebfd6"      # 発光色
         css: |
               /* 
-               * 共通基盤: メインテキストと影テキストの両方に適用される親要素
-               * ズレ防止のため、フォント設定とアライメントを厳格に固定
+               * 1. 全体基盤
+               * レイアウトに影響を与えないよう、フォント設定のみ行う
                */
-              [data-functional-selector="nickname"],
-              [data-xmi-name-part="shadow"],
-              [data-xmi-name-part="text"] {
-                font-family: "Shippori Mincho B1", serif !important;
+              [data-functional-selector="nickname"] {
+                font-family: "Shippori Mincho B1", serif;
                 font-weight: 400;
-                letter-spacing: 0.1em; /* 少し控えめにして幅の安定性を高める */
-                line-height: 1.5;      // 行の高さを固定して縦方向のズレを防止
-                text-rendering: optimizeLegibility;
-                -webkit-font-smoothing: antialiased;
+                letter-spacing: 0.1em;
+                color: var(--xmi-name-base-color);
               }
 
               /* 
-               * 文字ごと (.xmi-char) のスタイル
-               * display: inline-block は必須だが、vertical-align を baseline に固定することで
-               * メインと影のベースラインが一致し、ズレなくなります。
+               * 2. 文字ごとのスタイル (.xmi-char)
+               * 【重要】transform や position を一切使用しない。
+               * ズレの原因となるレイアウト再計算を完全に排除する。
                */
               .xmi-char {
                 display: inline-block;
-                position: relative;
-                vertical-align: baseline; /* 重要: ベースライン揃え */
                 
-                /* GPUアクセラレーションとフリッカー防止 */
-                will-change: transform, opacity;
-                backface-visibility: hidden;
-                -webkit-backface-visibility: hidden;
+                /* 初期状態 */
+                color: var(--xmi-name-base-color);
+                text-shadow: none;
                 
-                /* ゆっくりとした上下浮遊 */
-                animation: elegant_float_synced 6s ease-in-out infinite;
+                /* アニメーション: 色と影の変化のみ */
+                animation: elegant_breathe 5s ease-in-out infinite;
                 
-                /* インデックスに応じた遅延 (波状の動き) */
-                animation-delay: calc(var(--xmi-char-index, 0) * -0.3s);
+                /* 波打つための遅延 */
+                animation-delay: calc(var(--xmi-char-index, 0) * -0.4s);
+                
+                /* ホバー時のインタラクションも色のみに変更 */
+                transition: color 0.3s ease, text-shadow 0.3s ease;
               }
 
-              /* 
-               * ホバー時のインタラクション
-               * transform-origin を中心にすることで、拡大縮小時の位置ズレを最小限に抑える
-               */
               .xmi-char:hover {
                 color: var(--xmi-name-highlight-color);
-                transform: scale(1.05);
-                z-index: 10;
+                text-shadow: 0 0 8px var(--xmi-name-glow-color);
               }
 
               /* 
-               * キーフレーム: 完全同期された浮遊
-               * translateY のみに絞ることで、回転やスケーリングに伴う複雑な座標計算ズレを回避
+               * 3. キーフレーム定義
+               * transform なし。color と text-shadow のみで「浮遊感」を演出
                */
-              @keyframes elegant_float_synced {
+              @keyframes elegant_breathe {
                 0%, 100% {
-                  transform: translateY(0px);
-                  opacity: 0.95;
+                  color: var(--xmi-name-base-color);
+                  text-shadow: 0 0 0 rgba(0,0,0,0);
+                  opacity: 0.9;
                 }
                 50% {
-                  transform: translateY(-2px); /* 振幅を小さくして安定性重視 */
+                  color: var(--xmi-name-highlight-color);
+                  /* 柔らかい外光で浮いているように見せる */
+                  text-shadow: 0 0 6px var(--xmi-name-glow-color);
                   opacity: 1;
                 }
-              }
-              
-              /* 
-               * 影レイヤー専用の微調整 (必要に応じて)
-               * もしそれでも影だけが薄すぎる/濃すぎる場合はここで調整
-               */
-              [data-xmi-name-part="shadow"] .xmi-char {
-                 opacity: 0.6; /* 影は少し透明にする */
               }

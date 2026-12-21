@@ -3,158 +3,140 @@
     label: "水墨画(青墨)"
     split: true
     css: |
-      @keyframes xmiSumiBlueFlow {
-        0%, 100% {
-          background-position: 0% 45%, 0% 50%;
-        }
-        50% {
-          background-position: 100% 55%, 100% 50%;
-        }
+      @keyframes xmiSumiBlueTone {
+        0%, 100% { color: #101c20; }
+        15% { color: #394c50; }
+        30% { color: #829496; }
+        45% { color: #172b30; }
+        60% { color: #a4b4b1; }
+        75% { color: #40565a; }
+        90% { color: #18272b; }
       }
 
       @keyframes xmiSumiBlueBleed {
         0%, 100% {
           text-shadow:
-            0 0 1px rgba(5, 15, 19, 0.95),
-            0 1px 2px rgba(5, 15, 19, 0.65),
-            0 0 5px rgba(36, 65, 72, 0.25);
-          filter: contrast(1.08);
+            0 0 1px rgba(4, 13, 16, 0.9),
+            0 1px 1px rgba(4, 13, 16, 0.7);
         }
         50% {
           text-shadow:
-            0 0 2px rgba(5, 15, 19, 1),
-            0 1px 4px rgba(5, 15, 19, 0.8),
-            0 0 9px rgba(36, 65, 72, 0.4);
-          filter: contrast(1.28);
+            0 0 2px rgba(4, 13, 16, 0.95),
+            0 1px 3px rgba(4, 13, 16, 0.8),
+            1px 1px 2px rgba(71, 105, 110, 0.4),
+            -1px 0 2px rgba(180, 203, 200, 0.25);
         }
       }
 
-      @keyframes xmiSumiBlueDrift {
+      @keyframes xmiSumiBlueBrush {
         0%, 100% {
           transform: translateY(0) scale(1);
+          opacity: 0.94;
+        }
+        25% {
+          transform: translateY(-0.6px) scaleY(1.015);
+          opacity: 1;
         }
         50% {
-          transform: translateY(-0.5px) scale(1.008);
+          transform: translateY(0.3px) scaleY(0.99);
+          opacity: 0.91;
+        }
+        75% {
+          transform: translateY(-0.3px) scaleY(1.01);
+          opacity: 0.98;
         }
       }
 
       .xmi-char {
         display: inline-block;
         font-weight: 800;
-        color: #15262c;
-        -webkit-text-fill-color: transparent;
-        background-image:
-          radial-gradient(
-            ellipse at 22% 45%,
-            rgba(4, 14, 18, 0.92) 0%,
-            rgba(4, 14, 18, 0) 68%
-          ),
-          linear-gradient(
-            112deg,
-            #071014 0%,
-            #1b3038 10%,
-            #839c9d 21%,
-            #101e24 32%,
-            #d1dcd5 43%,
-            #405b60 53%,
-            #080f13 65%,
-            #a4b8b4 77%,
-            #19282d 89%,
-            #050b0e 100%
-          );
-        background-size: 190% 220%, 230% 250%;
-        background-position: 0% 45%, 0% 50%;
-        background-repeat: no-repeat;
-        background-clip: text;
-        -webkit-background-clip: text;
+        color: #101c20;
         animation:
-          xmiSumiBlueFlow 9s ease-in-out infinite,
-          xmiSumiBlueBleed 5.8s ease-in-out infinite,
-          xmiSumiBlueDrift 7s ease-in-out infinite;
+          xmiSumiBlueTone 8s ease-in-out infinite,
+          xmiSumiBlueBleed 5.5s ease-in-out infinite,
+          xmiSumiBlueBrush 7s ease-in-out infinite;
         animation-delay:
-          calc(var(--xmi-char-index, 0) * -0.23s),
-          calc(var(--xmi-char-index, 0) * -0.17s),
+          calc(var(--xmi-char-index, 0) * -0.22s),
+          calc(var(--xmi-char-index, 0) * -0.16s),
           calc(var(--xmi-char-index, 0) * -0.12s);
         transform-origin: center 75%;
-        -webkit-text-stroke: 0.15px rgba(7, 15, 18, 0.4);
       }
 
   "ink_mono":
-    label: "水墨画(濃淡墨)"
+    label: "水墨画(本格・濃淡墨)"
     split: true
     css: |
-      @keyframes xmiSumiMonoFlow {
-        0%, 100% {
-          background-position: 0% 35%, 0% 50%;
-        }
-        50% {
-          background-position: 100% 65%, 100% 50%;
-        }
+      @keyframes xmiSumiMonoTone {
+        0%, 100% { color: #080808; }
+        12% { color: #292929; }
+        26% { color: #707070; }
+        40% { color: #171717; }
+        54% { color: #aaa9a3; }
+        68% { color: #414141; }
+        82% { color: #121212; }
+        92% { color: #555550; }
       }
 
       @keyframes xmiSumiMonoBleed {
         0%, 100% {
           text-shadow:
             0 0 1px rgba(0, 0, 0, 0.95),
-            0 1px 2px rgba(0, 0, 0, 0.7),
-            0 0 5px rgba(0, 0, 0, 0.22);
-          filter: contrast(1.12);
+            0 1px 1px rgba(0, 0, 0, 0.7);
+        }
+        25% {
+          text-shadow:
+            0 0 2px rgba(0, 0, 0, 1),
+            0 1px 3px rgba(0, 0, 0, 0.85),
+            1px 1px 2px rgba(0, 0, 0, 0.35);
         }
         50% {
           text-shadow:
-            0 0 2px rgba(0, 0, 0, 1),
-            0 1px 4px rgba(0, 0, 0, 0.85),
-            0 0 9px rgba(0, 0, 0, 0.35);
-          filter: contrast(1.35);
+            0 0 1px rgba(0, 0, 0, 0.8),
+            0 1px 2px rgba(0, 0, 0, 0.55),
+            -1px 0 2px rgba(255, 255, 255, 0.2);
+        }
+        75% {
+          text-shadow:
+            0 0 3px rgba(0, 0, 0, 0.9),
+            0 1px 4px rgba(0, 0, 0, 0.75),
+            1px -1px 2px rgba(0, 0, 0, 0.3);
         }
       }
 
-      @keyframes xmiSumiMonoDrift {
+      @keyframes xmiSumiMonoBrush {
         0%, 100% {
           transform: translateY(0) scale(1);
+          opacity: 0.92;
+          filter: contrast(1.05);
+        }
+        25% {
+          transform: translateY(-0.6px) scaleY(1.018);
+          opacity: 1;
+          filter: contrast(1.25);
         }
         50% {
-          transform: translateY(-0.45px) scale(1.008);
+          transform: translateY(0.25px) scaleY(0.99);
+          opacity: 0.88;
+          filter: contrast(1.08);
+        }
+        75% {
+          transform: translateY(-0.3px) scaleY(1.01);
+          opacity: 0.97;
+          filter: contrast(1.2);
         }
       }
 
       .xmi-char {
         display: inline-block;
         font-weight: 800;
-        color: #171717;
-        -webkit-text-fill-color: transparent;
-        background-image:
-          radial-gradient(
-            ellipse at 25% 42%,
-            rgba(0, 0, 0, 0.96) 0%,
-            rgba(0, 0, 0, 0) 67%
-          ),
-          linear-gradient(
-            112deg,
-            #030303 0%,
-            #191919 11%,
-            #777777 22%,
-            #252525 33%,
-            #dedbd2 44%,
-            #5b5b58 54%,
-            #080808 65%,
-            #aaa9a2 77%,
-            #292929 89%,
-            #020202 100%
-          );
-        background-size: 190% 230%, 230% 260%;
-        background-position: 0% 35%, 0% 50%;
-        background-repeat: no-repeat;
-        background-clip: text;
-        -webkit-background-clip: text;
+        color: #080808;
         animation:
-          xmiSumiMonoFlow 10s ease-in-out infinite,
-          xmiSumiMonoBleed 6s ease-in-out infinite,
-          xmiSumiMonoDrift 7.5s ease-in-out infinite;
+          xmiSumiMonoTone 8s ease-in-out infinite,
+          xmiSumiMonoBleed 5.5s ease-in-out infinite,
+          xmiSumiMonoBrush 7s ease-in-out infinite;
         animation-delay:
-          calc(var(--xmi-char-index, 0) * -0.25s),
-          calc(var(--xmi-char-index, 0) * -0.18s),
-          calc(var(--xmi-char-index, 0) * -0.13s);
+          calc(var(--xmi-char-index, 0) * -0.22s),
+          calc(var(--xmi-char-index, 0) * -0.16s),
+          calc(var(--xmi-char-index, 0) * -0.12s);
         transform-origin: center 75%;
-        -webkit-text-stroke: 0.2px rgba(0, 0, 0, 0.5);
       }
